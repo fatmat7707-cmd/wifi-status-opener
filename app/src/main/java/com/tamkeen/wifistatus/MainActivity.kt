@@ -12,7 +12,6 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import java.net.Inet4Address
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
@@ -20,7 +19,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         buildScreen()
-        openGatewayPage()
+        openHotspotLogin()
     }
 
     private fun buildScreen() {
@@ -31,13 +30,13 @@ class MainActivity : Activity() {
             setBackgroundColor(0xFFF3F7FB.toInt())
         }
         val title = TextView(this).apply {
-            text = "فتح صفحة شبكة Wi‑Fi"
-            textSize = 25f
+            text = "فتح صفحة تسجيل كرت الشبكة"
+            textSize = 24f
             setTextColor(0xFF0B3158.toInt())
             gravity = Gravity.CENTER
         }
         val description = TextView(this).apply {
-            text = "يكتشف التطبيق بوابة الشبكة المتصل بها ويحاول فتح صفحتها الرئيسية."
+            text = "يتحقق التطبيق من اتصال Wi‑Fi ثم يطلب صفحة HTTP عادية لتسمح لبوابة الشبكة بتحويلك إلى تسجيل الدخول."
             textSize = 16f
             setTextColor(0xFF40566B.toInt())
             gravity = Gravity.CENTER
@@ -51,9 +50,9 @@ class MainActivity : Activity() {
             setPadding(0, 12, 0, 24)
         }
         val button = Button(this).apply {
-            text = "فتح صفحة الشبكة الآن"
+            text = "فتح صفحة تسجيل الكرت"
             isAllCaps = false
-            setOnClickListener { openGatewayPage() }
+            setOnClickListener { openHotspotLogin() }
         }
         root.addView(title, match())
         root.addView(description, match())
@@ -66,11 +65,11 @@ class MainActivity : Activity() {
         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
     )
 
-    private fun openGatewayPage() {
+    private fun openHotspotLogin() {
         val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val network = manager.activeNetwork
         if (network == null) {
-            showStatus("لا يوجد اتصال شبكة نشط. اتصل بشبكة Wi‑Fi ثم أعد المحاولة.")
+            showStatus("لا يوجد اتصال نشط. اتصل بشبكة Wi‑Fi ثم أعد المحاولة.")
             return
         }
         val capabilities = manager.getNetworkCapabilities(network)
@@ -78,24 +77,16 @@ class MainActivity : Activity() {
             showStatus("الهاتف ليس متصلاً عبر Wi‑Fi حالياً.")
             return
         }
-        val properties = manager.getLinkProperties(network)
-        val gateway = properties?.routes
-            ?.firstOrNull { it.isDefaultRoute && it.gateway is Inet4Address }
-            ?.gateway?.hostAddress
-            ?: properties?.routes?.firstOrNull { it.isDefaultRoute && it.gateway != null }
-                ?.gateway?.hostAddress
 
-        if (gateway.isNullOrBlank()) {
-            showStatus("لم أتمكن من اكتشاف عنوان بوابة هذه الشبكة.")
-            return
-        }
-
-        showStatus("تم اكتشاف بوابة الشبكة: $gateway\nجارٍ فتح الصفحة الرئيسية…")
+        // An ordinary HTTP request lets a MikroTik Hotspot intercept and redirect
+        // unauthenticated users to its configured voucher/login page.
+        val loginTriggerUrl = "http://neverssl.com/"
+        showStatus("تم التحقق من اتصال Wi‑Fi. جارٍ طلب صفحة تسجيل الدخول…")
         try {
-            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("http://$gateway/")))
+            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(loginTriggerUrl)))
         } catch (_: Exception) {
-            Toast.makeText(this, "تعذر فتح المتصفح لعنوان الشبكة.", Toast.LENGTH_LONG).show()
-            showStatus("عنوان البوابة: $gateway\nتعذر فتح المتصفح.")
+            Toast.makeText(this, "تعذر فتح المتصفح.", Toast.LENGTH_LONG).show()
+            showStatus("تعذر فتح صفحة تسجيل الدخول. تأكد من وجود متصفح.")
         }
     }
 
