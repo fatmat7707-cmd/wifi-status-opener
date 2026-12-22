@@ -313,12 +313,6 @@ class NetworkDatabase private constructor(context: Context) :
                 db.execSQL("UPDATE saved_cards SET status = 'previously_used' WHERE system_id = ? AND status = 'current'",
                     arrayOf(systemId))
             }
-            val values = ContentValues().apply {
-                put("status", if (current) "current" else "previously_used")
-                put("last_used_at", now)
-                put("last_result", if (current) "user_confirmed_current" else "user_confirmed_used")
-                put("usage_count", "usage_count + 1")
-            }
             db.execSQL("UPDATE saved_cards SET status = ?, last_used_at = ?, last_result = ?, usage_count = usage_count + 1 WHERE id = ?",
                 arrayOf(if (current) "current" else "previously_used", now,
                     if (current) "user_confirmed_current" else "user_confirmed_used", cardId))
@@ -385,7 +379,8 @@ class NetworkDatabase private constructor(context: Context) :
         ).use { cursor ->
             while (cursor.moveToNext()) cards += SavedCardSummary(
                 cursor.getLong(0), cursor.getString(1), cursor.getString(2),
-                cursor.getLong(3), cursor.getString(4)
+                cursor.getLong(3), cursor.getString(4),
+                if (cursor.isNull(5)) null else cursor.getLong(5), cursor.getInt(6)
             )
         }
         return cards
