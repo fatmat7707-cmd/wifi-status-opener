@@ -970,7 +970,14 @@ class MainActivity : Activity() {
             } catch (_: Exception) { null } else null
             runOnUiThread {
                 observeConnectedNetwork(host, portalUrl, pageHash)
-                if (portalUrl != null) try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(portalUrl))) } catch (e: Exception) { }
+                if (portalUrl != null) {
+                    try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(portalUrl))) } catch (_: Exception) {
+                        status.text = "تعذر فتح صفحة بوابة الشبكة."
+                    }
+                } else {
+                    status.text = "لم تُكتشف بوابة دخول لهذه الشبكة؛ سيتم فتح إعدادات Wi-Fi لعرض الشبكة المتصلة."
+                    try { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) } catch (_: Exception) { }
+                }
             }
         }.start()
     }
