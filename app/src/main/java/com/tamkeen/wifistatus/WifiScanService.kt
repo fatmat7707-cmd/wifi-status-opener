@@ -4,7 +4,6 @@ import android.app.*
 import android.content.*
 import android.net.wifi.*
 import android.os.*
-import androidx.core.app.NotificationCompat
 
 class WifiScanService:Service(){
  private lateinit var wifi:WifiManager
@@ -14,7 +13,7 @@ class WifiScanService:Service(){
  override fun onCreate(){
   super.onCreate();wifi=applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
   if(Build.VERSION.SDK_INT>=26)getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel("wifi_scan","مراقبة Wi-Fi",NotificationManager.IMPORTANCE_LOW))
-  val n=NotificationCompat.Builder(this,"wifi_scan").setSmallIcon(android.R.drawable.stat_notify_sync_noanim).setContentTitle("مدير الشبكات المفتوحة").setContentText("يفحص الشبكات المفتوحة ويقترحها على Android").setOngoing(true).build()
+  val n=if(Build.VERSION.SDK_INT>=26) Notification.Builder(this,"wifi_scan").setSmallIcon(android.R.drawable.stat_notify_sync_noanim).setContentTitle("مدير الشبكات المفتوحة").setContentText("يفحص الشبكات المفتوحة ويقترحها على Android").setOngoing(true).build() else @Suppress("DEPRECATION") (Notification.Builder(this).setSmallIcon(android.R.drawable.stat_notify_sync_noanim).setContentTitle("مدير الشبكات المفتوحة").setContentText("يراقب الشبكات").setOngoing(true).build())
   startForeground(41,n);registerReceiver(receiver,IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION));loop.run()
  }
  private fun submit(){
