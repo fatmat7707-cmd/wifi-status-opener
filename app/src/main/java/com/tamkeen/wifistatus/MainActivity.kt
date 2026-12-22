@@ -1044,21 +1044,42 @@ class MainActivity : Activity() {
 
     private fun openPortal(network: Network) {
         Thread {
-            val probe = "http://connectivitycheck.gstatic.com/generate_204"
-            val detectedPortalUrl = try {
-                val connection = network.openConnection(URL(probe)) as HttpURLConnection
-                connection.instanceFollowRedirects = false
-                connection.connectTimeout = 5000
-                connection.readTimeout = 5000
-                try {
+            // A 204 response means the probe reached the Internet normally; it is not a login page.
+            // Only redirects or an HTML page that clearly looks like a captive login are candidates.
+            fun inspect(url: String): String? {
+                var connection: HttpURLConnection? = null
+                return try {
+                    connection = network.openConnection(URL(url)) as HttpURLConnection
+                    connection.instanceFollowRedirects = false
+                    connection.connectTimeout = 5000
+                    connection.readTimeout = 5000
                     val code = connection.responseCode
-                    if (code in 300..399)
-                        connection.getHeaderField("Location")?.let { URL(URL(probe), it).toString() }
-                    else if (code != 204) probe else null
-                } finally { connection.disconnect() }
-            } catch (_: Exception) { null }
+                    if (code in 300..399) {
+                        val location = connection.getHeaderField("Location") ?: return null
+                        val target = URL(URL(url), location).toString()
+                        if (target.startsWith("http://") || target.startsWith("https://")) target else null
+                    } else if (code in 200..299 &&
+                        (connection.contentType ?: "").contains("text/html", ignoreCase = true)) {
+                        val stream = connection.inputStream
+                        val body = stream.bufferedReader(Charsets.UTF_8).use { it.readText().take(12000) }.lowercase()
+                        val loginClues = listOf("name=\"username\"", "name=\"password\"", "type=\"password\"",
+                            "hotspot", "voucher", "تسجيل الدخول", "رقم الكرت", "كلمة المرور", "login")
+                        if (body.contains("<form") && loginClues.any { body.contains(it) }) url else null
+                    } else null
+                } catch (_: Exception) { null }
+                finally { connection?.disconnect() }
+            }
 
-            // Prefer the exact portal landing page previously learned for this Internet system.
+            val probeUrls = listOf(
+                "http://connectivitycheck.gstatic.com/generate_204",
+                "http://clients3.google.com/generate_204"
+            )
+            var detectedPortalUrl: String? = null
+            for (probe in probeUrls) {
+                detectedPortalUrl = inspect(probe)
+                if (detectedPortalUrl != null) break
+            }
+
             val knownPortalUrl = try {
                 val ssid = currentSsid()
                 val bssid = currentBssid()
@@ -1067,11 +1088,12 @@ class MainActivity : Activity() {
                 systemId?.let { NetworkDatabase.getInstance(this).getLatestPortalUrl(it) }
             } catch (_: Exception) { null }
 
-            // Generic captive portals commonly serve their HTML landing page at the gateway root.
-            val gatewayUrl = currentGatewayIp()?.let { "http://$it/" }
-            val portalUrl = detectedPortalUrl ?: knownPortalUrl ?: gatewayUrl
-            val learnedPortalUrl = detectedPortalUrl ?: knownPortalUrl
-            val host = try { learnedPortalUrl?.let { Uri.parse(it).host } } catch (_: Exception) { null }
+            // Probe the gateway only as a last resort, and accept it only when its HTML
+            // contains a login form. Never open a router/admin page merely because it is the gateway.
+            val gatewayCandidate = currentGatewayIp()?.let { "http://$it/" }
+            val gatewayPortalUrl = if (gatewayCandidate != null) inspect(gatewayCandidate) else null
+            val portalUrl = detectedPortalUrl ?: knownPortalUrl ?: gatewayPortalUrl
+            val host = try { portalUrl?.let { Uri.parse(it).host } } catch (_: Exception) { null }
             val pageHash = if (portalUrl != null) try {
                 val page = network.openConnection(URL(portalUrl)) as HttpURLConnection
                 page.instanceFollowRedirects = true
@@ -1090,18 +1112,25 @@ class MainActivity : Activity() {
                             remaining -= count
                         }
                     }
-                    MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray()).joinToString("") { "%02x".format(it) }
+                    MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray())
+                        .joinToString("") { "%02x".format(it) }
                 } finally { page.disconnect() }
             } catch (_: Exception) { null } else null
+
             runOnUiThread {
-                observeConnectedNetwork(host, portalUrl, pageHash)
                 if (portalUrl != null) {
-                    status.text = "جارٍ فتح صفحة HTML الخاصة ببوابة الشبكة..."
-                    try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(portalUrl))) } catch (_: Exception) {
-                        status.text = "تعذر فتح صفحة بوابة الشبكة في المتصفح."
-                    }
+                    observeConnectedNetwork(host, portalUrl, pageHash)
+                    status.text = "تم تحديد صفحة تسجيل الدخول الخاصة بالإنترنت. جارٍ فتحها..."
+                    try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(portalUrl))) }
+                    catch (_: Exception) { status.text = "تعذر فتح صفحة تسجيل الدخول في المتصفح." }
                 } else {
-                    status.text = "تعذر تحديد عنوان صفحة بوابة الدخول لهذه الشبكة. لم يتم فتح إعدادات Wi-Fi."
+                    val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+                    val captive = cm.getNetworkCapabilities(network)
+                        ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) == true
+                    status.text = if (captive)
+                        "Android أكد وجود بوابة دخول، لكن تعذر استخراج رابطها. افتح إشعار تسجيل الدخول الخاص بالشبكة من النظام."
+                    else
+                        "لم تُكتشف صفحة تسجيل دخول موثوقة. لم نفتح لوحة الراوتر أو إعدادات Wi-Fi."
                 }
             }
         }.start()
