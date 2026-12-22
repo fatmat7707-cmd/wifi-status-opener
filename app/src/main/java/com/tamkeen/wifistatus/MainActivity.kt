@@ -896,7 +896,7 @@ class MainActivity : Activity() {
         fun openList(filterIndex: Int) {
             val cards = if (filterValues[filterIndex] == "all") allCards
                 else allCards.filter { it.status == filterValues[filterIndex] ||
-                    (filterValues[filterIndex] == "new" && it.status == "saved") }
+                    (filterValues[filterIndex] == "new" && (it.status == "saved" || it.status == "new")) }
             if (cards.isEmpty()) {
                 AlertDialog.Builder(this).setTitle(filters[filterIndex])
                     .setMessage("لا توجد كروت في هذه الحالة.")
@@ -1054,11 +1054,24 @@ class MainActivity : Activity() {
                     status.text = "لم يُحفظ الكرت: أدخل الرقم أولاً."
                 } else {
                     try {
-                        db.saveCard(systems[selector.selectedItemPosition].id,
+                        val savedId = db.saveCard(systems[selector.selectedItemPosition].id,
                             labelInput.text.toString(), number)
                         cardInput.text?.clear()
-                        status.text = "تم حفظ الكرت مشفراً وربطه بالمنظومة المختارة."
+                        status.text = "تم حفظ الكرت مشفراً. لم يُعتبر مستخدماً حتى تأكيد نجاح تسجيل الدخول به."
                         db.recordEvent("card_saved", "تم حفظ كرت محلياً بموافقة المستخدم")
+                        AlertDialog.Builder(this)
+                            .setTitle("هل تم تسجيل الدخول بهذا الكرت؟")
+                            .setMessage("إذا أدخلت هذا الرقم في صفحة بوابة الإنترنت وقبلته البوابة وأصبحت متصلاً، اختر «نعم، المستخدم حالياً». سيُنقل الكرت السابق للمنظومة نفسها إلى «مستخدم سابقاً».")
+                            .setPositiveButton("نعم، المستخدم حالياً") { _, _ ->
+                                db.confirmCardUsed(savedId, current = true)
+                                db.recordEvent("card_status_confirmed", "أكد المستخدم نجاح تسجيل الدخول بالكرت المحفوظ حديثاً")
+                                status.text = "تم تعيين الكرت الجديد كمستخدم حالياً وتحديث حالة الكرت السابق."
+                                showSavedCards()
+                            }
+                            .setNegativeButton("ليس بعد") { _, _ ->
+                                status.text = "بقي الكرت بحالة جديد حتى تؤكد نجاح تسجيل الدخول به."
+                                showSavedCards()
+                            }.show()
                     } catch (e: Exception) {
                         status.text = "تعذر حفظ الكرت: ${e.localizedMessage}"
                     }
