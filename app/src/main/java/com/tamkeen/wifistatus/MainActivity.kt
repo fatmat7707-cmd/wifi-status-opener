@@ -295,21 +295,62 @@ class MainActivity : Activity() {
             val evidence = NetworkIdentityMatcher.Evidence(portalHost = portalHost, gatewayIp = gateway)
             val best = NetworkIdentityMatcher.findBest(db.getNetworkSystems(), evidence)
             val strongId = best?.takeIf { it.confidence == NetworkIdentityMatcher.Confidence.STRONG }?.system?.id
+            // A manual link is explicit user confirmation and is trusted for this AP only.
+            val trustedSystemId = strongId ?: manuallyLinkedId
             if (strongId != null) {
                 db.attachAccessPointToSystem(ssid, bssid, strongId)
                 status.text = "تم التعرف بدرجة قوية على منظومة: ${best?.system?.name ?: "منظومة محفوظة"}."
+            } else if (manuallyLinkedId != null) {
+                status.text = "تم التعرف على المنظومة عبر الربط اليدوي الذي أكدته سابقاً."
             } else if (best?.confidence == NetworkIdentityMatcher.Confidence.POSSIBLE) {
                 status.text = "منظومة محتملة: ${best?.system?.name ?: "غير معروفة"}. لن نستخدم كرتاً قبل التأكيد."
             }
-            db.recordObservation(strongId, ssid, bssid, gateway, null, portalHost, null,
+            db.recordObservation(trustedSystemId, ssid, bssid, gateway, null, portalHost, null,
                 listOfNotNull(portalHost, gateway).joinToString("|").takeIf { it.isNotBlank() })
-            val profileSystemId = strongId ?: manuallyLinkedId
-            if (!portalHost.isNullOrBlank() && profileSystemId != null) {
-                db.savePortalProfile(profileSystemId, portalUrl, portalHost, pageFingerprint)
+            if (!portalHost.isNullOrBlank() && trustedSystemId != null) {
+                db.savePortalProfile(trustedSystemId, portalUrl, portalHost, pageFingerprint)
+                offerSavedCard(trustedSystemId)
             }
         } catch (e: Exception) {
             status.text = "تعذر حفظ بيانات الشبكة محلياً: ${e.localizedMessage}"
         }
+    }
+
+
+    /** Offers a locally decrypted card only after a strong match or explicit manual AP link. */
+    private fun offerSavedCard(systemId: Long) {
+        val db = NetworkDatabase.getInstance(this)
+        val cards = db.getSavedCardsForSystem(systemId)
+        if (cards.isEmpty()) return
+        val labels = cards.map { "${it.label} • ${it.status}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("كرت محفوظ لهذه المنظومة")
+            .setMessage("تم التعرف على المنظومة. اختر الكرت لعرضه؛ لن يتم إدخاله أو إرساله تلقائياً.")
+            .setItems(labels) { _, index ->
+                val selected = cards[index]
+                try {
+                    val number = db.readCard(selected.id)
+                    if (number.isNullOrBlank()) {
+                        status.text = "تعذر فك تشفير الكرت على هذا الهاتف."
+                    } else {
+                        db.updateCardUse(selected.id, "shown_after_trusted_match")
+                        AlertDialog.Builder(this)
+                            .setTitle(selected.label)
+                            .setMessage("رقم الكرت:\n$number\n\nانسخه وأدخله بنفسك في صفحة البوابة.")
+                            .setPositiveButton("نسخ الرقم") { _, _ ->
+                                val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Internet card", number))
+                                status.text = "تم نسخ الكرت إلى الحافظة. احرص على عدم مشاركته."
+                            }
+                            .setNegativeButton("إغلاق", null)
+                            .show()
+                    }
+                } catch (e: Exception) {
+                    status.text = "فشل فك تشفير الكرت: ${e.localizedMessage}"
+                }
+            }
+            .setNegativeButton("ليس الآن", null)
+            .show()
     }
 
     private fun saveCurrentSystem() {
@@ -564,9 +605,19 @@ class MainActivity : Activity() {
                 page.instanceFollowRedirects = true
                 page.connectTimeout = 4000
                 page.readTimeout = 4000
-                val bytes = page.inputStream.use { input -> input.readNBytes(16384) }
+                val bytes = java.io.ByteArrayOutputStream()
+                page.inputStream.use { input ->
+                    val buffer = ByteArray(2048)
+                    var remaining = 16384
+                    while (remaining > 0) {
+                        val count = input.read(buffer, 0, minOf(buffer.size, remaining))
+                        if (count <= 0) break
+                        bytes.write(buffer, 0, count)
+                        remaining -= count
+                    }
+                }
                 page.disconnect()
-                MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+                MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray()).joinToString("") { "%02x".format(it) }
             } catch (_: Exception) { null } else null
             runOnUiThread {
                 observeConnectedNetwork(host, portalUrl, pageHash)
