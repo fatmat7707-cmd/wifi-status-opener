@@ -19,6 +19,7 @@ import android.widget.*
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.security.MessageDigest
 
 class MainActivity : Activity() {
     private lateinit var wifi: WifiManager
@@ -281,7 +282,7 @@ class MainActivity : Activity() {
         wifi.connectionInfo.bssid?.takeIf { it.isNotBlank() && it != "02:00:00:00:00:00" }
     } catch (_: Exception) { null }
 
-    private fun observeConnectedNetwork(portalHost: String?) {
+    private fun observeConnectedNetwork(portalHost: String?, portalUrl: String? = null, pageFingerprint: String? = null) {
         try {
             val ssid = currentSsid() ?: return
             val bssid = currentBssid()
@@ -303,6 +304,10 @@ class MainActivity : Activity() {
             }
             db.recordObservation(strongId, ssid, bssid, gateway, null, portalHost, null,
                 listOfNotNull(portalHost, gateway).joinToString("|").takeIf { it.isNotBlank() })
+            val profileSystemId = strongId ?: manuallyLinkedId
+            if (!portalHost.isNullOrBlank() && profileSystemId != null) {
+                db.savePortalProfile(profileSystemId, portalUrl, portalHost, pageFingerprint)
+            }
         } catch (e: Exception) {
             status.text = "تعذر حفظ بيانات الشبكة محلياً: ${e.localizedMessage}"
         }
@@ -545,7 +550,16 @@ class MainActivity : Activity() {
             } catch (e: Exception) { null } finally { connection?.disconnect() }
             runOnUiThread {
                 val host = try { portalUrl?.let { Uri.parse(it).host } } catch (_: Exception) { null }
-                observeConnectedNetwork(host)
+                val pageHash = if (portalUrl != null) try {
+                    val page = network.openConnection(URL(portalUrl)) as HttpURLConnection
+                    page.instanceFollowRedirects = true
+                    page.connectTimeout = 4000
+                    page.readTimeout = 4000
+                    val bytes = page.inputStream.use { input -> input.readNBytes(16384) }
+                    page.disconnect()
+                    MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+                } catch (_: Exception) { null } else null
+                observeConnectedNetwork(host, portalUrl, pageHash)
                 if (portalUrl != null) try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(portalUrl))) } catch (e: Exception) { }
             }
         }.start()
