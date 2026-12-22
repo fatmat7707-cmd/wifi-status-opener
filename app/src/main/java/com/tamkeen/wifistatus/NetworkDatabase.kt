@@ -243,6 +243,13 @@ class NetworkDatabase private constructor(context: Context) :
         return rows
     }
 
+    fun getAccessPointSystemId(ssid: String, bssid: String?): Long? {
+        readableDatabase.rawQuery(
+            "SELECT system_id FROM access_points WHERE ssid = ? AND ifnull(bssid, '') = ifnull(?, '') LIMIT 1",
+            arrayOf(ssid, bssid?.lowercase())
+        ).use { c -> return if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null }
+    }
+
     fun attachAccessPointToSystem(ssid: String, bssid: String?, systemId: Long): Int {
         val values = ContentValues().apply { put("system_id", systemId) }
         return writableDatabase.update("access_points", values,
