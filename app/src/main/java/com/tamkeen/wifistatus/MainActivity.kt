@@ -524,21 +524,6 @@ class MainActivity : Activity() {
             try { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) } catch (_: Exception) { }
         }
     }
-    private fun suggest(ssid: String) {
-        if (Build.VERSION.SDK_INT < 29) {
-            status.text = "الاتصال التلقائي بهذه الطريقة يتطلب Android 10 أو أحدث."
-            return
-        }
-        try {
-            val result = WifiSuggestionManager.addOpenNetwork(this, wifi, ssid)
-            status.text = if (result == WifiManager.STATUS_NETWORK_SUGGESTIONS_SUCCESS)
-                "أُرسلت الشبكة إلى Android أو كانت مسجلة مسبقاً. قد تظهر موافقة النظام أول مرة، والنظام يقرر الاتصال."
-            else "تعذر اقتراح الشبكة: $result"
-        } catch (e: Exception) {
-            status.text = "تعذر اقتراح الشبكة: ${e.localizedMessage}"
-        }
-    }
-
     override fun onResume() {
         super.onResume()
         if (::wifi.isInitialized && permitted()) {
