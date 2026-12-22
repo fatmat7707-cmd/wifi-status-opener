@@ -77,7 +77,13 @@ class MainActivity : Activity() {
         list = LinearLayout(this).apply { orientation = 1 }
         root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(ScrollView(this).apply { addView(root) })
-        registerReceiver(receiver, IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION))
+        val scanFilter = IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(receiver, scanFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(receiver, scanFilter)
+        }
         updateMonitorButton()
         askPermissions()
     }
