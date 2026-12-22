@@ -120,7 +120,8 @@ class NetworkDatabase private constructor(context: Context) :
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         // Schema changes must be additive and versioned. Never erase user data here.
         if (oldVersion < 2) {
-            // Reserved for the next migration.
+            db.execSQL("ALTER TABLE saved_cards ADD COLUMN usage_count INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("UPDATE saved_cards SET status = CASE WHEN last_used_at IS NULL THEN 'new' ELSE 'previously_used' END")
         }
     }
 
@@ -190,7 +191,7 @@ class NetworkDatabase private constructor(context: Context) :
             put("encrypted_value", encrypted.cipherText)
             put("initialization_vector", encrypted.iv)
             put("created_at", System.currentTimeMillis())
-            put("status", "saved")
+            put("status", "new")
         }
         return writableDatabase.insertOrThrow("saved_cards", null, values)
     }
@@ -300,12 +301,39 @@ class NetworkDatabase private constructor(context: Context) :
         writableDatabase.insert("portal_profiles", null, values)
     }
 
-    fun updateCardUse(cardId: Long, result: String = "shown_locally") {
+    /** Records a user-confirmed successful use; merely displaying or copying a card is not use. */
+    fun confirmCardUsed(cardId: Long, current: Boolean): Int {
+        val db = writableDatabase
+        val now = System.currentTimeMillis()
+        db.beginTransaction()
+        try {
+            val systemId = db.rawQuery("SELECT system_id FROM saved_cards WHERE id = ?",
+                arrayOf(cardId.toString())).use { c -> if (c.moveToFirst()) c.getLong(0) else return 0 }
+            if (current) {
+                db.execSQL("UPDATE saved_cards SET status = 'previously_used' WHERE system_id = ? AND status = 'current'",
+                    arrayOf(systemId))
+            }
+            val values = ContentValues().apply {
+                put("status", if (current) "current" else "previously_used")
+                put("last_used_at", now)
+                put("last_result", if (current) "user_confirmed_current" else "user_confirmed_used")
+                put("usage_count", "usage_count + 1")
+            }
+            db.execSQL("UPDATE saved_cards SET status = ?, last_used_at = ?, last_result = ?, usage_count = usage_count + 1 WHERE id = ?",
+                arrayOf(if (current) "current" else "previously_used", now,
+                    if (current) "user_confirmed_current" else "user_confirmed_used", cardId))
+            db.setTransactionSuccessful()
+            return 1
+        } finally { db.endTransaction() }
+    }
+
+    /** Expiry is never inferred from a failed login; this is called only after explicit user confirmation. */
+    fun confirmCardExpired(cardId: Long): Int {
         val values = ContentValues().apply {
-            put("last_used_at", System.currentTimeMillis())
-            put("last_result", result)
+            put("status", "expired")
+            put("last_result", "user_confirmed_expired")
         }
-        writableDatabase.update("saved_cards", values, "id = ?", arrayOf(cardId.toString()))
+        return writableDatabase.update("saved_cards", values, "id = ?", arrayOf(cardId.toString()))
     }
 
     fun deleteCard(cardId: Long): Int =
@@ -325,19 +353,22 @@ class NetworkDatabase private constructor(context: Context) :
         val systemName: String,
         val label: String,
         val createdAt: Long,
-        val status: String
+        val status: String,
+        val lastUsedAt: Long?,
+        val usageCount: Int
     )
 
     fun getSavedCards(): List<SavedCardSummary> {
         val cards = mutableListOf<SavedCardSummary>()
         readableDatabase.rawQuery(
-            """SELECT c.id, s.display_name, c.label, c.created_at, c.status
+            """SELECT c.id, s.display_name, c.label, c.created_at, c.status, c.last_used_at, c.usage_count
                FROM saved_cards c JOIN network_systems s ON s.id = c.system_id
                ORDER BY c.created_at DESC""", null
         ).use { cursor ->
             while (cursor.moveToNext()) cards += SavedCardSummary(
                 cursor.getLong(0), cursor.getString(1), cursor.getString(2),
-                cursor.getLong(3), cursor.getString(4)
+                cursor.getLong(3), cursor.getString(4),
+                if (cursor.isNull(5)) null else cursor.getLong(5), cursor.getInt(6)
             )
         }
         return cards
@@ -347,7 +378,7 @@ class NetworkDatabase private constructor(context: Context) :
     fun getSavedCardsForSystem(systemId: Long): List<SavedCardSummary> {
         val cards = mutableListOf<SavedCardSummary>()
         readableDatabase.rawQuery(
-            """SELECT c.id, s.display_name, c.label, c.created_at, c.status
+            """SELECT c.id, s.display_name, c.label, c.created_at, c.status, c.last_used_at, c.usage_count
                FROM saved_cards c JOIN network_systems s ON s.id = c.system_id
                WHERE c.system_id = ? ORDER BY c.created_at DESC""",
             arrayOf(systemId.toString())
@@ -491,7 +522,7 @@ class NetworkDatabase private constructor(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "wifi_network_manager.db"
-        private const val DATABASE_VERSION = 1
+        private const val DATABASE_VERSION = 2
 
         @Volatile private var instance: NetworkDatabase? = null
 
