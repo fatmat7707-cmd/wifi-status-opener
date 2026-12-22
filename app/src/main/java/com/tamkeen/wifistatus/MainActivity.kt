@@ -179,9 +179,13 @@ class MainActivity : Activity() {
 
     private fun render() {
         if (!permitted()) return
+        val savedPoints = try { NetworkDatabase.getInstance(this).getAccessPoints() } catch (_: Exception) { emptyList() }
         val items = try {
-            wifi.scanResults.filter { open(it) }.distinctBy { it.SSID }
-                .sortedWith(compareByDescending<ScanResult> { portals.contains(it.SSID) }.thenByDescending { it.level })
+            wifi.scanResults.filter { open(it) }
+                .filter { scan -> savedPoints.none { it.blocked && it.ssid == scan.SSID && (it.bssid == null || it.bssid == scan.BSSID) } }
+                .distinctBy { it.SSID }
+                .sortedWith(compareByDescending<ScanResult> { scan -> savedPoints.any { it.favorite && it.ssid == scan.SSID } }
+                    .thenByDescending<ScanResult> { portals.contains(it.SSID) }.thenByDescending { it.level })
         } catch (e: Exception) { emptyList() }
         list.removeAllViews()
         if (items.isEmpty()) {
@@ -210,6 +214,23 @@ class MainActivity : Activity() {
             row.addView(Button(this).apply {
                 text = "اختيار الشبكة والاتصال"
                 setOnClickListener { suggest(s.SSID) }
+            })
+            val point = savedPoints.firstOrNull { it.ssid == s.SSID && (it.bssid == s.BSSID || it.bssid == null) }
+            row.addView(Button(this).apply {
+                text = if (point?.favorite == true) "إزالة من المفضلة" else "إضافة للمفضلة"
+                setOnClickListener {
+                    val id = NetworkDatabase.getInstance(this@MainActivity).recordAccessPoint(null, s.SSID, s.BSSID, s.frequency)
+                    NetworkDatabase.getInstance(this@MainActivity).setAccessPointFlags(id, favorite = point?.favorite != true)
+                    render()
+                }
+            })
+            row.addView(Button(this).apply {
+                text = "حظر هذه الشبكة"
+                setOnClickListener {
+                    val id = NetworkDatabase.getInstance(this@MainActivity).recordAccessPoint(null, s.SSID, s.BSSID, s.frequency)
+                    NetworkDatabase.getInstance(this@MainActivity).setAccessPointFlags(id, blocked = true)
+                    render()
+                }
             })
             val params = lp()
             params.bottomMargin = 8
