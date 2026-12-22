@@ -226,6 +226,41 @@ class NetworkDatabase private constructor(context: Context) :
         return writableDatabase.insertOrThrow("network_observations", null, values)
     }
 
+    data class SystemFingerprint(
+        val id: Long, val name: String, val portalHost: String?,
+        val gatewayIp: String?, val gatewayMac: String?, val publicIp: String?
+    )
+
+    fun getNetworkSystems(): List<SystemFingerprint> {
+        val rows = mutableListOf<SystemFingerprint>()
+        readableDatabase.rawQuery(
+            "SELECT id, display_name, portal_host, gateway_ip, gateway_mac, public_ip FROM network_systems ORDER BY updated_at DESC", null
+        ).use { c ->
+            while (c.moveToNext()) rows += SystemFingerprint(
+                c.getLong(0), c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getString(5)
+            )
+        }
+        return rows
+    }
+
+    fun attachAccessPointToSystem(ssid: String, bssid: String?, systemId: Long): Int {
+        val values = ContentValues().apply { put("system_id", systemId) }
+        return writableDatabase.update("access_points", values,
+            "ssid = ? AND ifnull(bssid, '') = ifnull(?, '')", arrayOf(ssid, bssid?.lowercase()))
+    }
+
+    fun updateSystemEvidence(systemId: Long, portalHost: String? = null, gatewayIp: String? = null,
+        gatewayMac: String? = null, publicIp: String? = null): Int {
+        val values = ContentValues().apply {
+            if (!portalHost.isNullOrBlank()) put("portal_host", portalHost.lowercase())
+            if (!gatewayIp.isNullOrBlank()) put("gateway_ip", gatewayIp)
+            if (!gatewayMac.isNullOrBlank()) put("gateway_mac", gatewayMac.lowercase())
+            if (!publicIp.isNullOrBlank()) put("public_ip", publicIp)
+            put("updated_at", System.currentTimeMillis())
+        }
+        return writableDatabase.update("network_systems", values, "id = ?", arrayOf(systemId.toString()))
+    }
+
     fun setAccessPointFlags(id: Long, favorite: Boolean? = null, blocked: Boolean? = null): Int {
         val values = ContentValues()
         if (favorite != null) values.put("is_favorite", if (favorite) 1 else 0)
