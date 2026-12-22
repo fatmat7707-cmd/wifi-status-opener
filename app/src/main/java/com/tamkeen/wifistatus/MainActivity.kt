@@ -44,12 +44,14 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = 1
             setPadding(24, 24, 24, 24)
-            setBackgroundColor(0xFFF3F7FB.toInt())
+            setBackgroundColor(0xFFF5F8FC.toInt())
         }
         root.addView(TextView(this).apply {
             text = "مدير الشبكات المفتوحة"
-            textSize = 23f
+            textSize = 25f
             gravity = Gravity.CENTER
+            setPadding(0, 12, 0, 8)
+            setTypeface(null, android.graphics.Typeface.BOLD)
             setTextColor(0xFF0B3158.toInt())
         }, lp())
         root.addView(TextView(this).apply {
@@ -67,7 +69,11 @@ class MainActivity : Activity() {
         val connectionPanel = LinearLayout(this).apply {
             orientation = 1
             setPadding(14, 12, 14, 12)
-            setBackgroundColor(0xFFE2EDF7.toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xFFE6F0FA.toInt())
+                cornerRadius = 28f
+                setStroke(1, 0xFFD5E3F0.toInt())
+            }
         }
         connectedName = TextView(this).apply {
             text = "جارٍ التحقق من اتصال Wi-Fi..."
@@ -345,7 +351,11 @@ class MainActivity : Activity() {
             val row = LinearLayout(this).apply {
                 orientation = 1
                 setPadding(12, 10, 12, 10)
-                setBackgroundColor(-1)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(0xFFFFFFFF.toInt())
+                    cornerRadius = 22f
+                    setStroke(1, 0xFFE1EAF2.toInt())
+                }
             }
             row.addView(TextView(this).apply {
                 text = "${s.SSID}  •  ${s.level} dBm"
