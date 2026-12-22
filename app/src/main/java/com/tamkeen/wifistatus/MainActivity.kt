@@ -26,6 +26,7 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var list: LinearLayout
     private lateinit var hiddenList: LinearLayout
+    private lateinit var hiddenButton: Button
     private lateinit var monitorButton: Button
     private lateinit var connectedName: TextView
     private lateinit var signalGauge: SignalGaugeView
@@ -158,20 +159,16 @@ class MainActivity : Activity() {
         }, lp())
         list = LinearLayout(this).apply { orientation = 1 }
         root.addView(list, lp())
-        root.addView(TextView(this).apply {
-            text = "الشبكات المخفية المكتشفة"
-            textSize = 18f
-            setTypeface(null, android.graphics.Typeface.BOLD)
-            setTextColor(0xFF0B3158.toInt())
-            setPadding(0, dp(18), 0, dp(8))
-        }, lp())
-        root.addView(TextView(this).apply {
-            text = "قد يخفي Android اسم الشبكة لأسباب تتعلق بإعدادات النظام والصلاحيات؛ لا يمكن الاتصال بشبكة مجهولة الاسم من هذه القائمة."
-            textSize = 12f
-            setTextColor(0xFF718398.toInt())
-        }, lp())
-        hiddenList = LinearLayout(this).apply { orientation = 1 }
-        root.addView(hiddenList, lp())
+        hiddenButton = Button(this).apply {
+            text = "◉  الشبكات المخفية المكتشفة"
+            textSize = 15f
+            setOnClickListener { showHiddenNetworks() }
+        }
+        root.addView(hiddenButton, lp())
+        hiddenList = LinearLayout(this).apply {
+            orientation = 1
+            visibility = android.view.View.GONE
+        }
         styleApp(root)
         setContentView(ScrollView(this).apply { isFillViewport = true; addView(root) })
         val scanFilter = IntentFilter().apply {
@@ -348,6 +345,7 @@ class MainActivity : Activity() {
         val hiddenItems = scans.filter { it.SSID.isNullOrBlank() }
             .distinctBy { it.BSSID ?: "${it.frequency}-${it.level}" }
             .sortedByDescending { it.level }
+        hiddenButton.text = "◉  الشبكات المخفية المكتشفة (" + hiddenItems.size + ")"
 
         list.removeAllViews()
         hiddenList.removeAllViews()
@@ -451,6 +449,33 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun showHiddenNetworks() {
+        if (!permitted()) { askPermissions(); return }
+        val hidden = try { wifi.scanResults.filter { it.SSID.isNullOrBlank() }.distinctBy { it.BSSID ?: (it.frequency.toString() + "-" + it.level) }.sortedByDescending { it.level } } catch (_: Exception) { emptyList() }
+        if (hidden.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("الشبكات المخفية")
+                .setMessage("لا توجد شبكات مخفية في نتائج الفحص الحالية. اضغط فحص الشبكات الآن ثم حاول مجدداً. قد يمنع Android ظهور بعض الشبكات.")
+                .setPositiveButton("فحص الآن") { _, _ -> scan() }.setNegativeButton("إغلاق", null).show()
+            return
+        }
+        val labels = hidden.mapIndexed { index, item ->
+            (index + 1).toString() + ".  " + (item.BSSID ?: "BSSID غير متاح") + "  •  " + item.level + " dBm"
+        }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("الشبكات المخفية المكتشفة (" + hidden.size + ")")
+            .setItems(labels) { _, selected ->
+                val item = hidden[selected]
+                val details = "الاسم: مخفي أو غير متاح\\nBSSID: " + (item.BSSID ?: "غير متاح") +
+                    "\\nقوة الإشارة: " + item.level + " dBm\\nالتردد: " + item.frequency + " MHz"
+                val builder = AlertDialog.Builder(this).setTitle("تفاصيل الشبكة المخفية").setMessage(details)
+                    .setNegativeButton("رجوع") { _, _ -> showHiddenNetworks() }
+                if (!item.BSSID.isNullOrBlank()) builder.setPositiveButton("نسخ BSSID") { _, _ ->
+                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("BSSID", item.BSSID))
+                    status.text = "تم نسخ BSSID للشبكة المخفية."
+                } else builder.setPositiveButton("إغلاق", null)
+                builder.show()
+            }.setNegativeButton("إغلاق", null).setNeutralButton("تحديث") { _, _ -> scan() }.show()
+    }
     private fun requestWifiConnection(ssid: String) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             status.text = "يتطلب طلب الاتصال المباشر Android 10 أو أحدث. افتح إعدادات Wi-Fi لاختيار الشبكة."
