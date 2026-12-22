@@ -1,13 +1,17 @@
 package com.tamkeen.wifistatus
 
-/** Conservative matcher: access-point names and radio MACs never identify an upstream ISP system. */
+import java.security.MessageDigest
+
+/** Conservative matcher: SSID/BSSID identify access points, not an upstream ISP system. */
 object NetworkIdentityMatcher {
     data class SystemFingerprint(
         val id: Long, val name: String, val portalHost: String?,
-        val gatewayIp: String?, val gatewayMac: String?, val publicIp: String?
+        val gatewayIp: String?, val gatewayMac: String?, val publicIp: String?,
+        val fingerprintHash: String? = null
     )
     data class Evidence(val portalHost: String? = null, val gatewayIp: String? = null,
-        val gatewayMac: String? = null, val publicIp: String? = null)
+        val gatewayMac: String? = null, val publicIp: String? = null,
+        val pageFingerprint: String? = null)
     data class Match(val system: SystemFingerprint, val score: Int,
         val confidence: Confidence, val matchedSignals: Int)
     enum class Confidence { STRONG, POSSIBLE, WEAK }
@@ -16,12 +20,13 @@ object NetworkIdentityMatcher {
         val matches = systems.mapNotNull { system ->
             var score = 0
             var signals = 0
-            if (sameHost(system.portalHost, evidence.portalHost)) { score += 40; signals++ }
-            if (same(system.gatewayIp, evidence.gatewayIp)) { score += 30; signals++ }
-            if (sameMac(system.gatewayMac, evidence.gatewayMac)) { score += 35; signals++ }
-            if (same(system.publicIp, evidence.publicIp)) { score += 15; signals++ }
+            if (sameHost(system.portalHost, evidence.portalHost)) { score += 35; signals++ }
+            if (same(system.gatewayIp, evidence.gatewayIp)) { score += 20; signals++ }
+            if (sameMac(system.gatewayMac, evidence.gatewayMac)) { score += 30; signals++ }
+            if (same(system.publicIp, evidence.publicIp)) { score += 10; signals++ }
+            if (sameHash(system.fingerprintHash, evidence.pageFingerprint)) { score += 40; signals++ }
             if (signals == 0) null else Match(system, score.coerceAtMost(100), when {
-                score >= 70 && signals >= 2 -> Confidence.STRONG
+                score >= 75 && signals >= 2 -> Confidence.STRONG
                 score >= 35 && signals >= 2 -> Confidence.POSSIBLE
                 else -> Confidence.WEAK
             }, signals)
@@ -38,6 +43,12 @@ object NetworkIdentityMatcher {
     private fun sameMac(a: String?, b: String?) =
         !a.isNullOrBlank() && !b.isNullOrBlank() &&
             a.replace("-", ":").lowercase() == b.replace("-", ":").lowercase()
+    private fun sameHash(storedHash: String?, rawFingerprint: String?): Boolean {
+        if (storedHash.isNullOrBlank() || rawFingerprint.isNullOrBlank()) return false
+        val digest = MessageDigest.getInstance("SHA-256").digest(rawFingerprint.toByteArray(Charsets.UTF_8))
+        val candidate = digest.joinToString("") { "%02x".format(it) }
+        return storedHash.equals(candidate, ignoreCase = true)
+    }
     private fun sameHost(a: String?, b: String?): Boolean {
         if (a.isNullOrBlank() || b.isNullOrBlank()) return false
         fun normalize(v: String) = v.trim().lowercase()
