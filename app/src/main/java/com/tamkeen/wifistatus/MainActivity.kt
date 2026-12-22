@@ -875,13 +875,13 @@ class MainActivity : Activity() {
             actions += "تأكيد: منتهي"
             actions += "حذف الكرت"
             AlertDialog.Builder(this).setTitle(card.label).setMessage(message)
-                .setItems(actions.toTypedArray()) { _, which ->
-                    when (which) {
-                        0 -> {
-                            val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Internet card", number))
-                            status.text = "تم نسخ رقم الكرت إلى الحافظة."
-                        }
+                .setPositiveButton("نسخ رقم الكرت") { _, _ ->
+                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Internet card", number))
+                    status.text = "تم نسخ رقم الكرت إلى الحافظة."
+                }
+                .setItems(actions.drop(1).toTypedArray()) { _, selected ->
+                    val which = selected + 1
                         1, 2 -> AlertDialog.Builder(this)
                             .setTitle("تأكيد حالة الكرت")
                             .setMessage(if (which == 1)
