@@ -6,6 +6,12 @@ import android.net.wifi.*
 import android.os.*
 
 class WifiScanService : Service() {
+    companion object {
+        const val ACTION_START = "com.tamkeen.wifistatus.action.START_MONITOR"
+        @Volatile var isRunning: Boolean = false
+            private set
+    }
+
     private lateinit var wifi: WifiManager
     private val handler = Handler(Looper.getMainLooper())
     private val receiver = object : BroadcastReceiver() {
@@ -20,6 +26,7 @@ class WifiScanService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
         wifi = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
         if (Build.VERSION.SDK_INT >= 26) {
             getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -41,7 +48,13 @@ class WifiScanService : Service() {
                 .setOngoing(true).build()
         }
         startForeground(41, notification)
-        registerReceiver(receiver, IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION))
+        val filter = IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(receiver, filter)
+        }
         loop.run()
     }
 
@@ -54,18 +67,25 @@ class WifiScanService : Service() {
                     !listOf("WEP", "WPA", "WPA2", "WPA3", "SAE", "EAP", "PSK", "OWE").any { caps.contains(it) }
                 }
             }.map { it.SSID }.distinct()
-            if (ssids.isNotEmpty()) {
-                wifi.addNetworkSuggestions(ssids.map {
-                    WifiNetworkSuggestion.Builder().setSsid(it).setIsAppInteractionRequired(false).build()
-                })
-            }
+            // Add each SSID once. Re-submitting every scan creates duplicate suggestions.
+            ssids.forEach { WifiSuggestionManager.addOpenNetwork(this, wifi, it) }
         } catch (e: Exception) { }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Do not resurrect monitoring after the user or Android has stopped this service.
+        if (intent?.action != ACTION_START) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        getSharedPreferences("wifi_memory", MODE_PRIVATE).edit().putBoolean("monitor_enabled", true).apply()
+        return START_NOT_STICKY
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        isRunning = false
         handler.removeCallbacks(loop)
         try { unregisterReceiver(receiver) } catch (e: Exception) { }
         getSharedPreferences("wifi_memory", MODE_PRIVATE).edit().putBoolean("monitor_enabled", false).apply()
