@@ -29,6 +29,7 @@ class MainActivity : Activity() {
     private lateinit var connectedName: TextView
     private lateinit var signalBar: ProgressBar
     private lateinit var signalText: TextView
+    private var requestedNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var pendingBackupPassphrase: String? = null
     private val prefs by lazy { getSharedPreferences("wifi_memory", MODE_PRIVATE) }
     private val portals get() = prefs.getStringSet("portals", emptySet()) ?: emptySet()
@@ -351,6 +352,9 @@ class MainActivity : Activity() {
         }
         try {
             val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+            requestedNetworkCallback?.let { oldCallback ->
+                try { cm.unregisterNetworkCallback(oldCallback) } catch (_: Exception) { }
+            }
             val specifier = WifiNetworkSpecifier.Builder().setSsid(ssid).build()
             val request = android.net.NetworkRequest.Builder()
                 .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
@@ -375,6 +379,7 @@ class MainActivity : Activity() {
                     }
                 }
             }
+            requestedNetworkCallback = callback
             cm.requestNetwork(request, callback, 30000)
         } catch (e: Exception) {
             status.text = "تعذر طلب الاتصال: " + (e.localizedMessage ?: "خطأ غير معروف")
@@ -416,7 +421,7 @@ class MainActivity : Activity() {
             val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
             val active = cm.activeNetwork
             val caps = active?.let { cm.getNetworkCapabilities(it) }
-            if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) != true) {
+            if (caps == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
                 connectedName.text = "غير متصل بشبكة Wi-Fi"
                 signalBar.progress = 0
                 signalText.text = "قوة الإشارة: لا توجد إشارة"
@@ -895,6 +900,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        try { requestedNetworkCallback?.let { (getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(it) } } catch (_: Exception) { }
         try { unregisterReceiver(receiver) } catch (e: Exception) { }
         super.onDestroy()
     }
