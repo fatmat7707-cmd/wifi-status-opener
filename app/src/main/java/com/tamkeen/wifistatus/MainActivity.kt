@@ -184,7 +184,7 @@ class MainActivity : Activity() {
         val items = try {
             wifi.scanResults.filter { open(it) }
                 .filter { scan -> savedPoints.none { it.blocked && it.ssid == scan.SSID && (it.bssid == null || it.bssid == scan.BSSID) } }
-                .distinctBy { it.SSID }
+                .distinctBy { it.BSSID ?: it.SSID }
                 .sortedWith(compareByDescending<ScanResult> { scan -> savedPoints.any { it.favorite && it.ssid == scan.SSID } }
                     .thenByDescending<ScanResult> { portals.contains(it.SSID) }.thenByDescending { it.level })
         } catch (e: Exception) { emptyList() }
@@ -444,6 +444,17 @@ class MainActivity : Activity() {
                             .setTitle(selected.label)
                             .setMessage("المنظومة: ${selected.systemName}\n\nرقم الكرت:\n$number")
                             .setPositiveButton("إخفاء", null)
+                            .setNegativeButton("حذف الكرت") { _, _ ->
+                                AlertDialog.Builder(this)
+                                    .setTitle("تأكيد حذف الكرت")
+                                    .setMessage("سيتم حذف النسخة المشفرة من هذا الهاتف نهائياً.")
+                                    .setNegativeButton("إلغاء", null)
+                                    .setPositiveButton("حذف") { _, _ ->
+                                        db.deleteCard(selected.id)
+                                        db.recordEvent("card_deleted", "حُذف كرت محفوظ محلياً")
+                                        status.text = "تم حذف الكرت المحفوظ."
+                                    }.show()
+                            }
                             .show()
                     }
                 } catch (e: Exception) {
