@@ -522,16 +522,15 @@ class MainActivity : Activity() {
                     val db = NetworkDatabase.getInstance(this)
                     val systems = db.getNetworkSystems()
                     contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { out ->
-                        out.write("type,value,system,bssid,status,timestamp\\n")
+                        out.write("type,value,system,bssid,status,timestamp\n")
                         db.getAccessPoints().forEach { point ->
                             val system = systems.firstOrNull { it.id == point.systemId }?.name ?: ""
-                            out.write("access_point,\\"" + csv(point.ssid) + "\",\\"" + csv(system) +
-                                "\",\\"" + csv(point.bssid ?: "") + "\",\\"" +
-                                (if (point.blocked) "blocked" else if (point.favorite) "favorite" else "normal") +
-                                "\"," + point.lastSeen + "\\n")
+                            val state = if (point.blocked) "blocked" else if (point.favorite) "favorite" else "normal"
+                            out.write("access_point," + csvField(point.ssid) + "," + csvField(system) + "," +
+                                csvField(point.bssid ?: "") + "," + csvField(state) + "," + point.lastSeen + "\n")
                         }
                         db.getEvents().forEach { event ->
-                            out.write("event,\\"" + csv(event.first) + "\",,,, " + event.second + "\\n")
+                            out.write("event," + csvField(event.first) + ",,,," + event.second + "\n")
                         }
                     } ?: throw IllegalStateException("تعذر فتح ملف التصدير")
                     status.text = "تم تصدير التقرير بصيغة CSV."
@@ -618,6 +617,8 @@ class MainActivity : Activity() {
                 }
             }.show()
     }
+
+    private fun csvField(value: String): String = "\"" + csv(value) + "\""
 
     private fun csv(value: String): String =
         value.replace("\"", "\"\"").replace("\n", " ").replace("\r", " ")
