@@ -131,7 +131,7 @@ class MainActivity : Activity() {
         addTile("فتح صفحة دخول الشبكة\nالمتصلة", { openConnectedNetworkPage() })
         addTile("المراقبة التلقائية", {
             if (prefs.getBoolean("monitor_enabled", false)) stopMonitor() else startMonitor()
-        })
+        }, monitorButton)
         addTile("الاتصال التلقائي\nبالشبكات الموثوقة", { toggleTrustedAutoConnect() }, autoConnectButton)
         addTile("فحص الشبكات\nالآن", { scan() })
         addTile("حفظ المنظومة\nالحالية", { saveCurrentSystem() })
