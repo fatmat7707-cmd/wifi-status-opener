@@ -708,8 +708,13 @@ class MainActivity : Activity() {
                         AlertDialog.Builder(this)
                             .setTitle(selected.label)
                             .setMessage("المنظومة: ${selected.systemName}\n\nرقم الكرت:\n$number")
-                            .setPositiveButton("إخفاء", null)
-                            .setNegativeButton("حذف الكرت") { _, _ ->
+                            .setPositiveButton("نسخ الرقم") { _, _ ->
+                                val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Internet card", number))
+                                status.text = "تم نسخ رقم الكرت إلى الحافظة."
+                            }
+                            .setNegativeButton("إغلاق", null)
+                            .setNeutralButton("حذف الكرت") { _, _ ->
                                 AlertDialog.Builder(this)
                                     .setTitle("تأكيد حذف الكرت")
                                     .setMessage("سيتم حذف النسخة المشفرة من هذا الهاتف نهائياً.")
