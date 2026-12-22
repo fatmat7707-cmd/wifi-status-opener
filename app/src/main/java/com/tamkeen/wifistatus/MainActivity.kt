@@ -735,7 +735,7 @@ class MainActivity : Activity() {
         }
         val dialog = AlertDialog.Builder(this)
             .setTitle(if (cardNumber.isNullOrBlank()) "الصفحة الرئيسية للشبكة" else "تعبئة كرت الإنترنت")
-            .setView(webView, 0, 0, 0, 0)
+            .setView(webView)
             .setNegativeButton("إغلاق") { _, _ -> webView.stopLoading(); webView.destroy() }
             .create()
         dialog.setOnDismissListener {
