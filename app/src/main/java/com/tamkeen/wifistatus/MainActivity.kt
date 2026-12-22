@@ -19,7 +19,6 @@ import android.widget.*
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
-import java.security.MessageDigest
 
 class MainActivity : Activity() {
     private lateinit var wifi: WifiManager
