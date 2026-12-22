@@ -32,6 +32,9 @@ class MainActivity : Activity() {
     private lateinit var signalGauge: SignalGaugeView
     private lateinit var signalText: TextView
     private var requestedNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    private var portalLookupInProgress = false
+    private var lastPortalLaunchUrl: String? = null
+    private var lastPortalLaunchAt = 0L
     private var pendingBackupPassphrase: String? = null
     private val prefs by lazy { getSharedPreferences("wifi_memory", MODE_PRIVATE) }
     private val portals get() = prefs.getStringSet("portals", emptySet()) ?: emptySet()
@@ -97,10 +100,13 @@ class MainActivity : Activity() {
         connectionInfo.addView(connectedName, LinearLayout.LayoutParams(0, -2, 1f))
         connectionPanel.addView(connectionInfo, lp())
         connectionPanel.addView(signalText, lp())
-        connectionPanel.isClickable = true
-        connectionPanel.setOnClickListener { openConnectedNetworkPage() }
-        connectedName.setOnClickListener { openConnectedNetworkPage() }
+        connectionPanel.isClickable = false
+        connectedName.isClickable = false
         root.addView(connectionPanel, lp())
+        root.addView(Button(this).apply {
+            text = "فتح صفحة تسجيل الدخول للشبكة المتصلة"
+            setOnClickListener { openConnectedNetworkPage() }
+        }, lp())
         monitorButton = Button(this).apply {
             setOnClickListener {
                 if (prefs.getBoolean("monitor_enabled", false)) stopMonitor() else startMonitor()
@@ -711,8 +717,7 @@ class MainActivity : Activity() {
             if (!ssid.isNullOrBlank()) {
                 prefs.edit().putStringSet("portals", portals + ssid).apply()
                 db?.recordEvent("portal_detected", "تم اكتشاف بوابة دخول على شبكة Wi-Fi")
-                status.text = "اكتُشفت بوابة دخول. قد تحتاج إلى كرت أو جلسة صالحة."
-                openPortal(network)
+                status.text = "اكتُشفت بوابة دخول. اضغط «فتح صفحة تسجيل الدخول» عندما تريد فتحها."
             }
         } else if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
             // Validated means Android verified Internet access. It does NOT expose the
@@ -1080,6 +1085,11 @@ class MainActivity : Activity() {
     }
 
     private fun openPortal(network: Network) {
+        if (portalLookupInProgress) {
+            status.text = "يجري بالفعل فحص صفحة تسجيل الدخول. لن نفتح نافذة أخرى."
+            return
+        }
+        portalLookupInProgress = true
         Thread {
             // A 204 response means the probe reached the Internet normally; it is not a login page.
             // Only redirects or an HTML page that clearly looks like a captive login are candidates.
@@ -1155,9 +1165,17 @@ class MainActivity : Activity() {
             } catch (_: Exception) { null } else null
 
             runOnUiThread {
+                portalLookupInProgress = false
                 if (portalUrl != null) {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (lastPortalLaunchUrl == portalUrl && now - lastPortalLaunchAt < 8000L) {
+                        status.text = "صفحة تسجيل الدخول فُتحت للتو. لن نكرر فتحها."
+                        return@runOnUiThread
+                    }
+                    lastPortalLaunchUrl = portalUrl
+                    lastPortalLaunchAt = now
                     observeConnectedNetwork(host, portalUrl, pageHash)
-                    status.text = "تم تحديد صفحة تسجيل الدخول الخاصة بالإنترنت. جارٍ فتحها..."
+                    status.text = "تم تحديد صفحة تسجيل الدخول الخاصة بالإنترنت. جارٍ فتحها مرة واحدة..."
                     try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(portalUrl))) }
                     catch (_: Exception) { status.text = "تعذر فتح صفحة تسجيل الدخول في المتصفح." }
                 } else {
