@@ -107,10 +107,11 @@ class MainActivity : Activity() {
             status.text = "فعّل Wi-Fi ثم ارجع واضغط تشغيل المراقبة."
             return
         }
-        val i = Intent(this, WifiScanService::class.java)
+        val i = Intent(this, WifiScanService::class.java).setAction(WifiScanService.ACTION_START)
         try {
-            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+            // Persist the user's explicit choice before starting the foreground service.
             prefs.edit().putBoolean("monitor_enabled", true).apply()
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
             updateMonitorButton()
             scan()
         } catch (e: Exception) {
@@ -188,11 +189,10 @@ class MainActivity : Activity() {
             return
         }
         try {
-            val suggestion = WifiNetworkSuggestion.Builder().setSsid(ssid).setIsAppInteractionRequired(false).build()
-            val result = wifi.addNetworkSuggestions(listOf(suggestion))
+            val result = WifiSuggestionManager.addOpenNetwork(this, wifi, ssid)
             status.text = if (result == WifiManager.STATUS_NETWORK_SUGGESTIONS_SUCCESS)
-                "أُرسلت الشبكة إلى Android. قد تظهر موافقة النظام أول مرة، والنظام يقرر الاتصال."
-            else "رفض Android اقتراح الشبكة: $result"
+                "أُرسلت الشبكة إلى Android أو كانت مسجلة مسبقاً. قد تظهر موافقة النظام أول مرة، والنظام يقرر الاتصال."
+            else "تعذر اقتراح الشبكة: $result"
         } catch (e: Exception) {
             status.text = "تعذر اقتراح الشبكة: ${e.localizedMessage}"
         }
@@ -201,6 +201,10 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (::wifi.isInitialized && permitted()) {
+            // A process restart must not make the UI claim that a stopped service is active.
+            if (!WifiScanService.isRunning && prefs.getBoolean("monitor_enabled", false)) {
+                prefs.edit().putBoolean("monitor_enabled", false).apply()
+            }
             updateMonitorButton()
             render()
             checkConnection()
