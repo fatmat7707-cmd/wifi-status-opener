@@ -17,6 +17,8 @@ import java.security.MessageDigest
 class NetworkDatabase private constructor(context: Context) :
     SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
 
+    private val appContext = context.applicationContext
+
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.setForeignKeyConstraintsEnabled(true)
@@ -378,6 +380,16 @@ class NetworkDatabase private constructor(context: Context) :
     /** Creates a portable snapshot; card values exist only in memory before encryption by SecureBackup. */
     fun exportBackupJson(): String {
         val root = JSONObject().put("backupVersion", 1).put("createdAt", System.currentTimeMillis())
+        val prefs = appContext.getSharedPreferences("wifi_memory", Context.MODE_PRIVATE)
+        val portalSet = JSONArray()
+        (prefs.getStringSet("portals", emptySet()) ?: emptySet()).forEach { portalSet.put(it) }
+        root.put("settings", JSONObject()
+            .put("scan_interval_minutes", prefs.getInt("scan_interval_minutes", 5))
+            .put("battery_saver", prefs.getBoolean("battery_saver", true))
+            .put("schedule_enabled", prefs.getBoolean("schedule_enabled", false))
+            .put("schedule_start_minute", prefs.getInt("schedule_start_minute", 8 * 60))
+            .put("schedule_end_minute", prefs.getInt("schedule_end_minute", 22 * 60))
+            .put("portals", portalSet))
         val tables = listOf("network_systems", "access_points", "portal_profiles",
             "network_observations", "monitor_events", "saved_cards")
         tables.forEach { table ->
@@ -453,6 +465,21 @@ class NetworkDatabase private constructor(context: Context) :
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
+        }
+        val settings = root.optJSONObject("settings")
+        if (settings != null) {
+            val portalSet = mutableSetOf<String>()
+            val savedPortals = settings.optJSONArray("portals") ?: JSONArray()
+            for (i in 0 until savedPortals.length()) portalSet += savedPortals.optString(i)
+            appContext.getSharedPreferences("wifi_memory", Context.MODE_PRIVATE).edit()
+                .putInt("scan_interval_minutes", settings.optInt("scan_interval_minutes", 5).coerceIn(1, 30))
+                .putBoolean("battery_saver", settings.optBoolean("battery_saver", true))
+                .putBoolean("schedule_enabled", settings.optBoolean("schedule_enabled", false))
+                .putInt("schedule_start_minute", settings.optInt("schedule_start_minute", 8 * 60).coerceIn(0, 1439))
+                .putInt("schedule_end_minute", settings.optInt("schedule_end_minute", 22 * 60).coerceIn(0, 1439))
+                .putStringSet("portals", portalSet)
+                .putBoolean("monitor_enabled", false)
+                .apply()
         }
     }
 
