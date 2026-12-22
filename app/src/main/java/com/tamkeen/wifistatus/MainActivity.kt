@@ -465,7 +465,7 @@ class MainActivity : Activity() {
     }
 
     private fun updateConnectionIndicator() {
-        if (!::connectedName.isInitialized || !::signalBar.isInitialized || !::signalText.isInitialized) return
+        if (!::connectedName.isInitialized || !::signalBars.isInitialized || !::signalText.isInitialized) return
         try {
             val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
             val active = cm.activeNetwork
