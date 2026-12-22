@@ -234,10 +234,10 @@ class NetworkDatabase private constructor(context: Context) :
     fun getNetworkSystems(): List<NetworkIdentityMatcher.SystemFingerprint> {
         val rows = mutableListOf<NetworkIdentityMatcher.SystemFingerprint>()
         readableDatabase.rawQuery(
-            "SELECT id, display_name, portal_host, gateway_ip, gateway_mac, public_ip FROM network_systems ORDER BY updated_at DESC", null
+            "SELECT id, display_name, portal_host, gateway_ip, gateway_mac, public_ip, fingerprint_hash FROM network_systems ORDER BY updated_at DESC", null
         ).use { c ->
             while (c.moveToNext()) rows += NetworkIdentityMatcher.SystemFingerprint(
-                c.getLong(0), c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getString(5)
+                c.getLong(0), c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getString(5), c.getString(6)
             )
         }
         return rows
@@ -257,12 +257,13 @@ class NetworkDatabase private constructor(context: Context) :
     }
 
     fun updateSystemEvidence(systemId: Long, portalHost: String? = null, gatewayIp: String? = null,
-        gatewayMac: String? = null, publicIp: String? = null): Int {
+        gatewayMac: String? = null, publicIp: String? = null, fingerprint: String? = null): Int {
         val values = ContentValues().apply {
             if (!portalHost.isNullOrBlank()) put("portal_host", portalHost.lowercase())
             if (!gatewayIp.isNullOrBlank()) put("gateway_ip", gatewayIp)
             if (!gatewayMac.isNullOrBlank()) put("gateway_mac", gatewayMac.lowercase())
             if (!publicIp.isNullOrBlank()) put("public_ip", publicIp)
+            if (!fingerprint.isNullOrBlank()) put("fingerprint_hash", sha256(fingerprint))
             put("updated_at", System.currentTimeMillis())
         }
         return writableDatabase.update("network_systems", values, "id = ?", arrayOf(systemId.toString()))
