@@ -518,7 +518,10 @@ class MainActivity : Activity() {
             if (requestCode == 82) pendingBackupPassphrase = null
             return
         }
-        val uri = data?.data ?: return
+        val uri = data?.data ?: run {
+            if (requestCode == 82) pendingBackupPassphrase = null
+            return
+        }
         try {
             when (requestCode) {
                 81 -> {
@@ -611,6 +614,7 @@ class MainActivity : Activity() {
             .setPositiveButton("فك التشفير والاستعادة") { _, _ ->
                 try {
                     val json = SecureBackup.decrypt(encrypted, input.text.toString())
+                    if (prefs.getBoolean("monitor_enabled", false)) stopMonitor()
                     NetworkDatabase.getInstance(this).restoreBackupJson(json)
                     NetworkDatabase.getInstance(this).recordEvent("backup_restored", "تمت استعادة نسخة مشفرة محلياً")
                     status.text = "تمت الاستعادة وإعادة تشفير الكروت بمفتاح Android Keystore لهذا الهاتف."
