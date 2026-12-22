@@ -4,6 +4,9 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import org.json.JSONArray
+import org.json.JSONObject
+import android.util.Base64
 import java.security.MessageDigest
 
 /**
@@ -369,6 +372,88 @@ class NetworkDatabase private constructor(context: Context) :
             put("created_at", System.currentTimeMillis())
         }
         return writableDatabase.insertOrThrow("monitor_events", null, values)
+    }
+
+
+    /** Creates a portable snapshot; card values exist only in memory before encryption by SecureBackup. */
+    fun exportBackupJson(): String {
+        val root = JSONObject().put("backupVersion", 1).put("createdAt", System.currentTimeMillis())
+        val tables = listOf("network_systems", "access_points", "portal_profiles",
+            "network_observations", "monitor_events", "saved_cards")
+        tables.forEach { table ->
+            val rows = JSONArray()
+            readableDatabase.rawQuery("SELECT * FROM $table", null).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val row = JSONObject()
+                    for (i in 0 until cursor.columnCount) {
+                        val name = cursor.getColumnName(i)
+                        if (table == "saved_cards" && (name == "encrypted_value" || name == "initialization_vector")) continue
+                        when (cursor.getType(i)) {
+                            android.database.Cursor.FIELD_TYPE_NULL -> row.put(name, JSONObject.NULL)
+                            android.database.Cursor.FIELD_TYPE_INTEGER -> row.put(name, cursor.getLong(i))
+                            android.database.Cursor.FIELD_TYPE_FLOAT -> row.put(name, cursor.getDouble(i))
+                            android.database.Cursor.FIELD_TYPE_BLOB -> row.put(name, Base64.encodeToString(cursor.getBlob(i), Base64.NO_WRAP))
+                            else -> row.put(name, cursor.getString(i))
+                        }
+                    }
+                    if (table == "saved_cards") {
+                        val encrypted = cursor.getString(cursor.getColumnIndexOrThrow("encrypted_value"))
+                        val iv = cursor.getString(cursor.getColumnIndexOrThrow("initialization_vector"))
+                        row.put("cardNumber", CardVaultCrypto.decrypt(encrypted, iv))
+                    }
+                    rows.put(row)
+                }
+            }
+            root.put(table, rows)
+        }
+        return root.toString()
+    }
+
+    /** Replaces the local snapshot atomically and re-encrypts every card with this device's Keystore key. */
+    fun restoreBackupJson(json: String) {
+        val root = JSONObject(json)
+        require(root.optInt("backupVersion") == 1) { "إصدار النسخة الاحتياطية غير مدعوم." }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            listOf("saved_cards", "portal_profiles", "access_points", "network_observations",
+                "monitor_events", "network_systems").forEach { db.delete(it, null, null) }
+            listOf("network_systems", "access_points", "portal_profiles",
+                "network_observations", "monitor_events", "saved_cards").forEach { table ->
+                val rows = root.optJSONArray(table) ?: JSONArray()
+                for (i in 0 until rows.length()) {
+                    val row = rows.getJSONObject(i)
+                    val values = ContentValues()
+                    val keys = row.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        if (table == "saved_cards" && key == "cardNumber") continue
+                        val value = row.get(key)
+                        when {
+                            value == JSONObject.NULL -> values.putNull(key)
+                            value is Boolean -> values.put(key, if (value) 1 else 0)
+                            value is Number -> {
+                                val number = value.toDouble()
+                                if (number == number.toLong().toDouble()) values.put(key, number.toLong())
+                                else values.put(key, number)
+                            }
+                            else -> values.put(key, value.toString())
+                        }
+                    }
+                    if (table == "saved_cards") {
+                        val card = row.optString("cardNumber")
+                        require(card.isNotBlank()) { "تحتوي النسخة على كرت فارغ أو غير صالح." }
+                        val encrypted = CardVaultCrypto.encrypt(card)
+                        values.put("encrypted_value", encrypted.cipherText)
+                        values.put("initialization_vector", encrypted.iv)
+                    }
+                    db.insertOrThrow(table, null, values)
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     private fun sha256(value: String): String {
