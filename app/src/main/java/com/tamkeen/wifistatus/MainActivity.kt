@@ -28,6 +28,7 @@ class MainActivity : Activity() {
     private lateinit var hiddenList: LinearLayout
     private lateinit var hiddenButton: Button
     private lateinit var monitorButton: Button
+    private lateinit var autoConnectButton: Button
     private lateinit var connectedName: TextView
     private lateinit var signalGauge: SignalGaugeView
     private lateinit var signalText: TextView
@@ -113,6 +114,10 @@ class MainActivity : Activity() {
             }
         }
         root.addView(monitorButton, lp())
+        autoConnectButton = Button(this).apply {
+            setOnClickListener { toggleTrustedAutoConnect() }
+        }
+        root.addView(autoConnectButton, lp())
         root.addView(Button(this).apply {
             text = "فحص الشبكات الآن"
             setOnClickListener { scan() }
@@ -283,6 +288,11 @@ class MainActivity : Activity() {
         val running = prefs.getBoolean("monitor_enabled", false)
         monitorButton.text = if (running) "إيقاف المراقبة التلقائية" else "تشغيل المراقبة التلقائية"
         status.text = if (running) "المراقبة التلقائية تعمل في الخلفية." else "المراقبة متوقفة. يمكنك تشغيلها عند الحاجة."
+        if (::autoConnectButton.isInitialized) {
+            autoConnectButton.text = if (prefs.getBoolean("auto_connect_trusted_open", false))
+                "إيقاف الاتصال التلقائي بالشبكات المفتوحة الموثوقة"
+            else "تشغيل الاتصال التلقائي بالشبكات المفتوحة الموثوقة"
+        }
     }
 
     private fun askPermissions() {
@@ -313,6 +323,29 @@ class MainActivity : Activity() {
             prefs.edit().putBoolean("monitor_enabled", false).apply()
             updateMonitorButton()
             status.text = "تعذر تشغيل المراقبة: ${e.localizedMessage}"
+        }
+    }
+
+    private fun toggleTrustedAutoConnect() {
+        val enable = !prefs.getBoolean("auto_connect_trusted_open", false)
+        if (enable && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            status.text = "الاتصال التلقائي المقترح يحتاج Android 10 أو أحدث. يمكنك اختيار الشبكة يدوياً."
+            return
+        }
+        if (enable && !permitted()) {
+            askPermissions()
+            status.text = "امنح أذونات Wi-Fi المطلوبة ثم أعد تشغيل ميزة الاتصال التلقائي."
+            return
+        }
+        if (enable && !prefs.getBoolean("monitor_enabled", false)) {
+            prefs.edit().putBoolean("auto_connect_trusted_open", true).apply()
+            startMonitor()
+        } else {
+            prefs.edit().putBoolean("auto_connect_trusted_open", enable).apply()
+            updateMonitorButton()
+            status.text = if (enable)
+                "الاتصال التلقائي مفعّل للشبكات المفتوحة التي سبق أن تأكد أن لديها إنترنت مباشراً. قد يطلب Android موافقتك."
+            else "تم إيقاف الاتصال التلقائي. ستستمر المراقبة وفق إعدادها."
         }
     }
 
@@ -812,6 +845,10 @@ class MainActivity : Activity() {
             // Validated means Android verified Internet access. It does NOT expose the
             // voucher/card number or prove which credential created the session.
             observeConnectedNetwork(null)
+            currentSsid()?.takeIf { it.isNotBlank() }?.let { trustedSsid ->
+                val known = prefs.getStringSet("trusted_direct_open_ssids", emptySet())?.toSet() ?: emptySet()
+                prefs.edit().putStringSet("trusted_direct_open_ssids", known + trustedSsid).apply()
+            }
             db?.recordEvent("session_validated", "اتصال Wi-Fi لديه إنترنت صالح وفق فحص Android")
             status.text = "جلسة الإنترنت صالحة حالياً. رقم الكرت غير مكشوف لنظام Android؛ يمكن حفظه يدوياً إذا كان معروفاً."
         } else {
