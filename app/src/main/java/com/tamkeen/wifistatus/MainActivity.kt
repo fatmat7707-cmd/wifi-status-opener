@@ -18,6 +18,7 @@ import android.text.InputType
 import android.widget.*
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 class MainActivity : Activity() {
     private lateinit var wifi: WifiManager
@@ -81,6 +82,14 @@ class MainActivity : Activity() {
         root.addView(Button(this).apply {
             text = "إدارة الكروت المحفوظة"
             setOnClickListener { showSavedCards() }
+        }, lp())
+        root.addView(Button(this).apply {
+            text = "إدارة المفضلة والشبكات المحظورة"
+            setOnClickListener { showAccessPointManager() }
+        }, lp())
+        root.addView(Button(this).apply {
+            text = "تصدير سجل وتقارير الشبكات CSV"
+            setOnClickListener { exportReport() }
         }, lp())
         root.addView(Button(this).apply {
             text = "إعدادات Wi-Fi"
