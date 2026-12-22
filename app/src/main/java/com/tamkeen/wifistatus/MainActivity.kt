@@ -129,8 +129,8 @@ class MainActivity : Activity() {
         addTile("فتح صفحة دخول الشبكة\nالمتصلة", { openConnectedNetworkPage() })
         addTile("المراقبة التلقائية", {
             if (prefs.getBoolean("monitor_enabled", false)) stopMonitor() else startMonitor()
-        }, monitorButton)
-        addTile("الاتصال التلقائي\nبالشبكات الموثوقة", { toggleTrustedAutoConnect() }, autoConnectButton)
+        })
+        addTile("الاتصال التلقائي\nبالشبكات الموثوقة", { toggleTrustedAutoConnect() })
         addTile("فحص الشبكات\nالآن", { scan() })
         addTile("حفظ المنظومة\nالحالية", { saveCurrentSystem() })
         addTile("حفظ رقم كرت\nيدوياً", { saveCardManually() })
@@ -142,7 +142,7 @@ class MainActivity : Activity() {
         addTile("نسخة احتياطية\nمشفرة", { startBackupFlow() })
         addTile("استعادة نسخة\nاحتياطية", { startRestoreFlow() })
         addTile("إعدادات Wi-Fi", { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) })
-        addTile("الشبكات المخفية", { showHiddenNetworks() }, hiddenButton)
+        addTile("الشبكات المخفية", { showHiddenNetworks() })
         root.addView(actionGrid, lp())
         monitorButton = Button(this).apply {
             setOnClickListener {
