@@ -1,5 +1,6 @@
 name: Build Android APK
 # CI validates every incremental feature-branch build before device testing.
+# Identity matching changes are intentionally validated before any release merge.
 on:
   push:
     branches: [ main, master, feature/full-network-manager ]
