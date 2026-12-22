@@ -244,14 +244,18 @@ class MainActivity : Activity() {
             val gateway = currentGatewayIp()
             val db = NetworkDatabase.getInstance(this)
             db.recordAccessPoint(null, ssid, bssid, wifi.connectionInfo.frequency)
+            val manuallyLinkedId = db.getAccessPointSystemId(ssid, bssid)
+            if (manuallyLinkedId != null && !portalHost.isNullOrBlank()) {
+                db.updateSystemEvidence(manuallyLinkedId, portalHost = portalHost, gatewayIp = gateway)
+            }
             val evidence = NetworkIdentityMatcher.Evidence(portalHost = portalHost, gatewayIp = gateway)
             val best = NetworkIdentityMatcher.findBest(db.getNetworkSystems(), evidence)
             val strongId = best?.takeIf { it.confidence == NetworkIdentityMatcher.Confidence.STRONG }?.system?.id
             if (strongId != null) {
                 db.attachAccessPointToSystem(ssid, bssid, strongId)
-                status.text = "تم التعرف بدرجة قوية على منظومة: ${best.system.name}."
+                status.text = "تم التعرف بدرجة قوية على منظومة: ${best?.system?.name ?: "منظومة محفوظة"}."
             } else if (best?.confidence == NetworkIdentityMatcher.Confidence.POSSIBLE) {
-                status.text = "منظومة محتملة: ${best.system.name}. لن نستخدم كرتاً قبل التأكيد."
+                status.text = "منظومة محتملة: ${best?.system?.name ?: "غير معروفة"}. لن نستخدم كرتاً قبل التأكيد."
             }
             db.recordObservation(strongId, ssid, bssid, gateway, null, portalHost, null,
                 listOfNotNull(portalHost, gateway).joinToString("|").takeIf { it.isNotBlank() })
