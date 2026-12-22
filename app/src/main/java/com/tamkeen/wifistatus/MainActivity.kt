@@ -26,6 +26,9 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var list: LinearLayout
     private lateinit var monitorButton: Button
+    private lateinit var connectedName: TextView
+    private lateinit var signalBar: ProgressBar
+    private lateinit var signalText: TextView
     private var pendingBackupPassphrase: String? = null
     private val prefs by lazy { getSharedPreferences("wifi_memory", MODE_PRIVATE) }
     private val portals get() = prefs.getStringSet("portals", emptySet()) ?: emptySet()
@@ -59,6 +62,26 @@ class MainActivity : Activity() {
             setTextColor(0xFF40566B.toInt())
         }
         root.addView(status, lp())
+        val connectionPanel = LinearLayout(this).apply {
+            orientation = 1
+            setPadding(14, 12, 14, 12)
+            setBackgroundColor(0xFFE2EDF7.toInt())
+        }
+        connectedName = TextView(this).apply {
+            text = "جارٍ التحقق من اتصال Wi-Fi..."
+            textSize = 16f
+            setTextColor(0xFF0B3158.toInt())
+        }
+        signalText = TextView(this).apply {
+            text = "قوة الإشارة: غير متاحة"
+            textSize = 13f
+            setTextColor(0xFF40566B.toInt())
+        }
+        signalBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 4; progress = 0 }
+        connectionPanel.addView(connectedName, lp())
+        connectionPanel.addView(signalBar, lp())
+        connectionPanel.addView(signalText, lp())
+        root.addView(connectionPanel, lp())
         monitorButton = Button(this).apply {
             setOnClickListener {
                 if (prefs.getBoolean("monitor_enabled", false)) stopMonitor() else startMonitor()
