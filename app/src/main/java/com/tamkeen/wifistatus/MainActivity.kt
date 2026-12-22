@@ -514,7 +514,10 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated API retained for device compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK) {
+            if (requestCode == 82) pendingBackupPassphrase = null
+            return
+        }
         val uri = data?.data ?: return
         try {
             when (requestCode) {
