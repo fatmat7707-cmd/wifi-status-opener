@@ -368,9 +368,9 @@ class MainActivity : Activity() {
             db.recordAccessPoint(null, ssid, bssid, wifi.connectionInfo.frequency)
             val manuallyLinkedId = db.getAccessPointSystemId(ssid, bssid)
             if (manuallyLinkedId != null && !portalHost.isNullOrBlank()) {
-                db.updateSystemEvidence(manuallyLinkedId, portalHost = portalHost, gatewayIp = gateway)
+                db.updateSystemEvidence(manuallyLinkedId, portalHost = portalHost, gatewayIp = gateway, fingerprint = pageFingerprint)
             }
-            val evidence = NetworkIdentityMatcher.Evidence(portalHost = portalHost, gatewayIp = gateway)
+            val evidence = NetworkIdentityMatcher.Evidence(portalHost = portalHost, gatewayIp = gateway, pageFingerprint = pageFingerprint)
             val best = NetworkIdentityMatcher.findBest(db.getNetworkSystems(), evidence)
             val strongId = best?.takeIf { it.confidence == NetworkIdentityMatcher.Confidence.STRONG }?.system?.id
             // A manual link is explicit user confirmation and is trusted for this AP only.
