@@ -19,8 +19,22 @@ class WifiScanService : Service() {
     }
     private val loop = object : Runnable {
         override fun run() {
-            try { if (wifi.isWifiEnabled) wifi.startScan() } catch (e: Exception) { }
-            handler.postDelayed(this, 60000)
+            val prefs = getSharedPreferences("wifi_memory", MODE_PRIVATE)
+            val enabled = prefs.getBoolean("monitor_enabled", false)
+            val scheduleEnabled = prefs.getBoolean("schedule_enabled", false)
+            val now = java.util.Calendar.getInstance()
+            val minuteNow = now.get(java.util.Calendar.HOUR_OF_DAY) * 60 + now.get(java.util.Calendar.MINUTE)
+            val start = prefs.getInt("schedule_start_minute", 8 * 60)
+            val end = prefs.getInt("schedule_end_minute", 22 * 60)
+            val inWindow = if (start == end) true else if (start < end)
+                minuteNow in start until end else minuteNow >= start || minuteNow < end
+            if (enabled && (!scheduleEnabled || inWindow)) {
+                try { if (wifi.isWifiEnabled) wifi.startScan() } catch (_: Exception) { }
+            }
+            val requested = prefs.getInt("scan_interval_minutes", 5).coerceIn(1, 30)
+            val batterySaver = prefs.getBoolean("battery_saver", true)
+            val effective = if (batterySaver) maxOf(requested, 10) else requested
+            handler.postDelayed(this, effective * 60_000L)
         }
     }
 
@@ -79,6 +93,8 @@ class WifiScanService : Service() {
             return START_NOT_STICKY
         }
         getSharedPreferences("wifi_memory", MODE_PRIVATE).edit().putBoolean("monitor_enabled", true).apply()
+        handler.removeCallbacks(loop)
+        loop.run()
         return START_NOT_STICKY
     }
 
