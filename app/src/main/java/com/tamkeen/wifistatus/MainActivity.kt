@@ -27,7 +27,8 @@ class MainActivity : Activity() {
     private lateinit var list: LinearLayout
     private lateinit var monitorButton: Button
     private lateinit var connectedName: TextView
-    private lateinit var signalBar: ProgressBar
+    private lateinit var signalBars: LinearLayout
+    private val signalBarViews = mutableListOf<TextView>()
     private lateinit var signalText: TextView
     private var requestedNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var pendingBackupPassphrase: String? = null
@@ -78,9 +79,25 @@ class MainActivity : Activity() {
             textSize = 13f
             setTextColor(0xFF40566B.toInt())
         }
-        signalBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 4; progress = 0 }
+        signalBars = LinearLayout(this).apply {
+            orientation = 0
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 8, 0, 4)
+        }
+        for (i in 0 until 5) {
+            val bar = TextView(this).apply {
+                text = " "
+                setBackgroundColor(0xFFD4DEE8.toInt())
+                val height = 10 + i * 7
+                layoutParams = LinearLayout.LayoutParams(0, height, 1f).apply {
+                    marginEnd = 6
+                }
+            }
+            signalBarViews.add(bar)
+            signalBars.addView(bar)
+        }
         connectionPanel.addView(connectedName, lp())
-        connectionPanel.addView(signalBar, lp())
+        connectionPanel.addView(signalBars, lp())
         connectionPanel.addView(signalText, lp())
         root.addView(connectionPanel, lp())
         monitorButton = Button(this).apply {
@@ -141,7 +158,8 @@ class MainActivity : Activity() {
         }, lp())
         list = LinearLayout(this).apply { orientation = 1 }
         root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
-        setContentView(ScrollView(this).apply { addView(root) })
+        styleApp(root)
+        setContentView(ScrollView(this).apply { isFillViewport = true; addView(root) })
         val scanFilter = IntentFilter().apply {
             addAction(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)
             addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)
@@ -157,6 +175,27 @@ class MainActivity : Activity() {
         askPermissions()
     }
 
+    private fun styleApp(root: LinearLayout) {
+        fun visit(group: android.view.ViewGroup) {
+            for (index in 0 until group.childCount) {
+                val child = group.getChildAt(index)
+                if (child is Button) {
+                    child.isAllCaps = false
+                    child.textSize = 14f
+                    child.setTextColor(0xFF123B61.toInt())
+                    child.background = android.graphics.drawable.GradientDrawable().apply {
+                        setColor(0xFFE6EFF7.toInt())
+                        cornerRadius = 18f
+                        setStroke(1, 0xFFD0DFEC.toInt())
+                    }
+                    child.minimumHeight = 48
+                    child.setPadding(16, 10, 16, 10)
+                }
+                if (child is android.view.ViewGroup) visit(child)
+            }
+        }
+        visit(root)
+    }
     private fun lp() = LinearLayout.LayoutParams(-1, -2)
 
 
@@ -423,7 +462,7 @@ class MainActivity : Activity() {
             val caps = active?.let { cm.getNetworkCapabilities(it) }
             if (caps == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
                 connectedName.text = "غير متصل بشبكة Wi-Fi"
-                signalBar.progress = 0
+                updateSignalBars(0)
                 signalText.text = "قوة الإشارة: لا توجد إشارة"
                 return
             }
@@ -436,13 +475,19 @@ class MainActivity : Activity() {
                 else -> "متصل • يجري التحقق من الإنترنت"
             }
             connectedName.text = state + "\nالشبكة: " + ssid
-            signalBar.progress = level
+            updateSignalBars(level)
             val levels = listOf("ضعيفة جداً", "ضعيفة", "متوسطة", "جيدة", "ممتازة")
-            signalText.text = "قوة الإشارة: " + levels[level] + " • " + rssi + " dBm"
+            signalText.text = "قوة الإشارة: " + levels[level] + "  (" + rssi + " dBm)"
         } catch (_: Exception) {
             connectedName.text = "تعذر قراءة حالة اتصال Wi-Fi"
-            signalBar.progress = 0
+            updateSignalBars(0)
             signalText.text = "قوة الإشارة غير متاحة"
+        }
+    }
+    private fun updateSignalBars(level: Int) {
+        val activeColor = when { level >= 4 -> 0xFF16A36A.toInt(); level >= 3 -> 0xFF4AAB70.toInt(); level >= 2 -> 0xFFE5A52F.toInt(); else -> 0xFFD65B55.toInt() }
+        signalBarViews.forEachIndexed { index, view ->
+            view.setBackgroundColor(if (index < level) activeColor else 0xFFD4DEE8.toInt())
         }
     }
     private fun currentGatewayIp(): String? = try {
