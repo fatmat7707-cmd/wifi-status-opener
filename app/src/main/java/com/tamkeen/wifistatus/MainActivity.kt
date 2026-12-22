@@ -588,8 +588,7 @@ class MainActivity : Activity() {
                     if (number.isNullOrBlank()) {
                         status.text = "تعذر فك تشفير الكرت على هذا الهاتف."
                     } else {
-                        db.updateCardUse(selected.id, "shown_after_trusted_match")
-                        AlertDialog.Builder(this)
+                        // Displaying or copying a card does not prove that it was used successfully.\n                        AlertDialog.Builder(this)
                             .setTitle(selected.label)
                             .setMessage("رقم الكرت:\n$number\n\nانسخه وأدخله بنفسك في صفحة البوابة.")
                             .setPositiveButton("نسخ الرقم") { _, _ ->
@@ -809,49 +808,109 @@ class MainActivity : Activity() {
 
     private fun showSavedCards() {
         val db = NetworkDatabase.getInstance(this)
-        val cards = db.getSavedCards()
-        if (cards.isEmpty()) {
+        val allCards = db.getSavedCards()
+        if (allCards.isEmpty()) {
             status.text = "لا توجد كروت محفوظة حتى الآن."
             return
         }
-        val labels = cards.map { "${it.label} — ${it.systemName}" }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("الكروت المحفوظة محلياً")
-            .setItems(labels) { _, index ->
-                val selected = cards[index]
-                try {
-                    val number = db.readCard(selected.id)
-                    if (number.isNullOrBlank()) {
-                        status.text = "تعذر فك تشفير الكرت. تحقق من سلامة مفتاح الهاتف."
-                    } else {
-                        AlertDialog.Builder(this)
-                            .setTitle(selected.label)
-                            .setMessage("المنظومة: ${selected.systemName}\n\nرقم الكرت:\n$number")
-                            .setPositiveButton("نسخ الرقم") { _, _ ->
-                                val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Internet card", number))
-                                status.text = "تم نسخ رقم الكرت إلى الحافظة."
-                            }
-                            .setNegativeButton("إغلاق", null)
-                            .setNeutralButton("حذف الكرت") { _, _ ->
-                                AlertDialog.Builder(this)
-                                    .setTitle("تأكيد حذف الكرت")
-                                    .setMessage("سيتم حذف النسخة المشفرة من هذا الهاتف نهائياً.")
-                                    .setNegativeButton("إلغاء", null)
-                                    .setPositiveButton("حذف") { _, _ ->
-                                        db.deleteCard(selected.id)
-                                        db.recordEvent("card_deleted", "حُذف كرت محفوظ محلياً")
-                                        status.text = "تم حذف الكرت المحفوظ."
-                                    }.show()
-                            }
-                            .show()
-                    }
-                } catch (e: Exception) {
-                    status.text = "تعذر قراءة الكرت: ${e.localizedMessage}"
-                }
+        val filters = arrayOf("الكل", "المستخدم حالياً", "جديد", "مستخدم سابقاً", "منتهي")
+        val filterValues = arrayOf("all", "current", "new", "previously_used", "expired")
+        fun openList(filterIndex: Int) {
+            val cards = if (filterValues[filterIndex] == "all") allCards
+                else allCards.filter { it.status == filterValues[filterIndex] ||
+                    (filterValues[filterIndex] == "new" && it.status == "saved") }
+            if (cards.isEmpty()) {
+                AlertDialog.Builder(this).setTitle(filters[filterIndex])
+                    .setMessage("لا توجد كروت في هذه الحالة.")
+                    .setPositiveButton("رجوع") { _, _ -> showSavedCards() }.show()
+                return
             }
-            .setNegativeButton("إغلاق", null)
-            .show()
+            val labels = cards.map { card ->
+                "${cardStatusLabel(card.status)}  •  ${card.label}  •  ${card.systemName}\n" +
+                    "مرات الاستخدام المؤكد: ${card.usageCount}  •  آخر استخدام: ${card.lastUsedAt?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) } ?: "—"}"
+            }.toTypedArray()
+            AlertDialog.Builder(this).setTitle("إدارة الكروت — ${filters[filterIndex]}")
+                .setItems(labels) { _, index -> openCardDetails(db, cards[index]) }
+                .setNeutralButton("تصفية") { _, _ ->
+                    AlertDialog.Builder(this).setTitle("تصفية الكروت")
+                        .setSingleChoiceItems(filters, filterIndex) { dialog, which ->
+                            dialog.dismiss()
+                            openList(which)
+                        }.setNegativeButton("إغلاق", null).show()
+                }
+                .setNegativeButton("إغلاق", null).show()
+        }
+        openList(0)
+    }
+
+    private fun cardStatusLabel(status: String): String = when (status) {
+        "current" -> "🟢 المستخدم حالياً"
+        "previously_used" -> "⚪ مستخدم سابقاً"
+        "expired" -> "🔴 منتهي"
+        else -> "🔵 جديد"
+    }
+
+    private fun openCardDetails(db: NetworkDatabase, card: NetworkDatabase.SavedCardSummary) {
+        try {
+            val number = db.readCard(card.id)
+            if (number.isNullOrBlank()) {
+                status.text = "تعذر فك تشفير الكرت. تحقق من سلامة مفتاح الهاتف."
+                return
+            }
+            val message = "المنظومة: ${card.systemName}\nالحالة: ${cardStatusLabel(card.status)}\n" +
+                "مرات الاستخدام المؤكد: ${card.usageCount}\n" +
+                "آخر استخدام: ${card.lastUsedAt?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) } ?: "لم يُسجل"}\n\n" +
+                "رقم الكرت: $number"
+            val actions = mutableListOf<String>()
+            actions += "نسخ الرقم"
+            actions += "تأكيد: مستخدم حالياً"
+            actions += "تأكيد: مستخدم سابقاً"
+            actions += "تأكيد: منتهي"
+            actions += "حذف الكرت"
+            AlertDialog.Builder(this).setTitle(card.label).setMessage(message)
+                .setItems(actions.toTypedArray()) { _, which ->
+                    when (which) {
+                        0 -> {
+                            val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Internet card", number))
+                            status.text = "تم نسخ رقم الكرت إلى الحافظة."
+                        }
+                        1, 2 -> AlertDialog.Builder(this)
+                            .setTitle("تأكيد حالة الكرت")
+                            .setMessage(if (which == 1)
+                                "هل تأكدت من أن هذا الكرت هو الذي أنشأ جلسة الإنترنت الحالية؟ لن يتم اعتباره حالياً دون تأكيدك."
+                                else "هل تأكدت أن هذا الكرت استُخدم سابقاً؟")
+                            .setNegativeButton("إلغاء", null)
+                            .setPositiveButton("تأكيد") { _, _ ->
+                                db.confirmCardUsed(card.id, current = which == 1)
+                                db.recordEvent("card_status_confirmed", if (which == 1)
+                                    "أكد المستخدم أن كرتاً محفوظاً هو المستخدم حالياً" else "أكد المستخدم استخدام كرت محفوظ سابقاً")
+                                status.text = "تم تحديث حالة الكرت بناءً على تأكيدك."
+                                showSavedCards()
+                            }.show()
+                        3 -> AlertDialog.Builder(this).setTitle("تأكيد انتهاء الكرت")
+                            .setMessage("لا تختَر هذه الحالة إلا بعد أن تؤكد بوابة الشبكة أن الكرت منتهي الصلاحية.")
+                            .setNegativeButton("إلغاء", null)
+                            .setPositiveButton("تأكيد الانتهاء") { _, _ ->
+                                db.confirmCardExpired(card.id)
+                                db.recordEvent("card_expiry_confirmed", "أكد المستخدم انتهاء كرت بعد تحقق من البوابة")
+                                status.text = "تم تسجيل الكرت كمنتهي بناءً على تأكيدك."
+                                showSavedCards()
+                            }.show()
+                        4 -> AlertDialog.Builder(this).setTitle("حذف الكرت")
+                            .setMessage("سيتم حذف النسخة المشفرة من هذا الهاتف نهائياً.")
+                            .setNegativeButton("إلغاء", null)
+                            .setPositiveButton("حذف") { _, _ ->
+                                db.deleteCard(card.id)
+                                db.recordEvent("card_deleted", "حُذف كرت محفوظ محلياً")
+                                status.text = "تم حذف الكرت المحفوظ."
+                                showSavedCards()
+                            }.show()
+                    }
+                }.setNegativeButton("رجوع") { _, _ -> showSavedCards() }.show()
+        } catch (e: Exception) {
+            status.text = "تعذر قراءة الكرت: ${e.localizedMessage}"
+        }
     }
 
     private fun linkCurrentAccessPoint() {
