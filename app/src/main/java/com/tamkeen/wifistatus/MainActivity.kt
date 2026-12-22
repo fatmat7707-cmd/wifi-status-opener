@@ -25,6 +25,7 @@ class MainActivity : Activity() {
     private lateinit var wifi: WifiManager
     private lateinit var status: TextView
     private lateinit var list: LinearLayout
+    private lateinit var hiddenList: LinearLayout
     private lateinit var monitorButton: Button
     private lateinit var connectedName: TextView
     private lateinit var signalGauge: SignalGaugeView
@@ -156,7 +157,21 @@ class MainActivity : Activity() {
             setPadding(0, 16, 0, 8)
         }, lp())
         list = LinearLayout(this).apply { orientation = 1 }
-        root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(list, lp())
+        root.addView(TextView(this).apply {
+            text = "الشبكات المخفية المكتشفة"
+            textSize = 18f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(0xFF0B3158.toInt())
+            setPadding(0, dp(18), 0, dp(8))
+        }, lp())
+        root.addView(TextView(this).apply {
+            text = "قد يخفي Android اسم الشبكة لأسباب تتعلق بإعدادات النظام والصلاحيات؛ لا يمكن الاتصال بشبكة مجهولة الاسم من هذه القائمة."
+            textSize = 12f
+            setTextColor(0xFF718398.toInt())
+        }, lp())
+        hiddenList = LinearLayout(this).apply { orientation = 1 }
+        root.addView(hiddenList, lp())
         styleApp(root)
         setContentView(ScrollView(this).apply { isFillViewport = true; addView(root) })
         val scanFilter = IntentFilter().apply {
@@ -324,20 +339,23 @@ class MainActivity : Activity() {
     private fun render() {
         if (!permitted()) return
         val savedPoints = try { NetworkDatabase.getInstance(this).getAccessPoints() } catch (_: Exception) { emptyList() }
-        val items = try {
-            wifi.scanResults.filter { open(it) }
-                .filter { scan -> savedPoints.none { it.blocked && it.ssid == scan.SSID && (it.bssid == null || it.bssid == scan.BSSID) } }
-                .distinctBy { it.BSSID ?: it.SSID }
-                .sortedWith(compareByDescending<ScanResult> { scan -> savedPoints.any { it.favorite && it.ssid == scan.SSID } }
-                    .thenByDescending<ScanResult> { portals.contains(it.SSID) }.thenByDescending { it.level })
-        } catch (e: Exception) { emptyList() }
+        val scans = try { wifi.scanResults } catch (_: Exception) { emptyList() }
+        val items = scans.filter { open(it) }
+            .filter { scan -> savedPoints.none { it.blocked && it.ssid == scan.SSID && (it.bssid == null || it.bssid == scan.BSSID) } }
+            .distinctBy { it.BSSID ?: it.SSID }
+            .sortedWith(compareByDescending<ScanResult> { scan -> savedPoints.any { it.favorite && it.ssid == scan.SSID } }
+                .thenByDescending<ScanResult> { portals.contains(it.SSID) }.thenByDescending { it.level })
+        val hiddenItems = scans.filter { it.SSID.isNullOrBlank() }
+            .distinctBy { it.BSSID ?: "${it.frequency}-${it.level}" }
+            .sortedByDescending { it.level }
+
         list.removeAllViews()
+        hiddenList.removeAllViews()
         if (items.isEmpty()) {
             list.addView(TextView(this).apply {
                 text = "لا توجد شبكات مفتوحة ظاهرة حالياً."
                 setTextColor(0xFF40566B.toInt())
             })
-            return
         }
         items.forEach { s ->
             try { NetworkDatabase.getInstance(this).recordAccessPoint(null, s.SSID, s.BSSID, s.frequency) } catch (_: Exception) { }
@@ -350,32 +368,26 @@ class MainActivity : Activity() {
                     setStroke(1, 0xFFE1EAF2.toInt())
                 }
             }
-            val networkInfo = LinearLayout(this).apply {
-                orientation = 0
-                gravity = Gravity.CENTER_VERTICAL
-            }
+            val networkInfo = LinearLayout(this).apply { orientation = 0; gravity = Gravity.CENTER_VERTICAL }
             networkInfo.addView(SignalGaugeView(this).apply {
                 setDbm(s.level)
                 layoutParams = LinearLayout.LayoutParams(dp(68), dp(68)).apply { marginEnd = dp(12) }
             })
             val details = LinearLayout(this).apply { orientation = 1 }
             details.addView(TextView(this).apply {
-                text = s.SSID
-                textSize = 16f
+                text = s.SSID; textSize = 16f
                 setTypeface(null, android.graphics.Typeface.BOLD)
                 setTextColor(0xFF0B3158.toInt())
             })
             details.addView(TextView(this).apply {
                 text = if (portals.contains(s.SSID)) "بوابة كرت محفوظة" else "شبكة مفتوحة • غير متصلة"
-                textSize = 12f
-                setTextColor(0xFF52677A.toInt())
+                textSize = 12f; setTextColor(0xFF52677A.toInt())
             })
             networkInfo.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
             row.addView(networkInfo)
             row.addView(TextView(this).apply {
                 text = "قوة الإشارة بالديسيبل ملي واط (dBm)"
-                textSize = 11f
-                setTextColor(0xFF718398.toInt())
+                textSize = 11f; setTextColor(0xFF718398.toInt())
                 setPadding(0, dp(5), 0, dp(2))
             })
             row.addView(Button(this).apply {
@@ -399,9 +411,43 @@ class MainActivity : Activity() {
                     render()
                 }
             })
-            val params = lp()
-            params.bottomMargin = 8
+            val params = lp(); params.bottomMargin = 8
             list.addView(row, params)
+        }
+
+        if (hiddenItems.isEmpty()) {
+            hiddenList.addView(TextView(this).apply {
+                text = "لا توجد نقاط بث باسم مخفي ظاهرة في نتائج الفحص الحالية."
+                setTextColor(0xFF718398.toInt())
+            })
+        } else hiddenItems.forEach { s ->
+            val row = LinearLayout(this).apply {
+                orientation = 1; setPadding(14, 12, 14, 12)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(0xFFFFFFFF.toInt()); cornerRadius = 18f
+                    setStroke(1, 0xFFE1EAF2.toInt())
+                }
+            }
+            row.addView(TextView(this).apply {
+                text = "شبكة مخفية • الاسم غير متاح"
+                textSize = 15f; setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(0xFF0B3158.toInt())
+            })
+            row.addView(TextView(this).apply {
+                text = "BSSID: ${s.BSSID ?: "غير متاح"}\nالتردد: ${s.frequency} MHz\nقوة الإشارة: ${s.level} dBm"
+                textSize = 12f; setTextColor(0xFF52677A.toInt())
+            })
+            row.addView(Button(this).apply {
+                text = "نسخ BSSID"
+                isEnabled = !s.BSSID.isNullOrBlank()
+                setOnClickListener {
+                    val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("BSSID", s.BSSID))
+                    status.text = "تم نسخ عنوان نقطة البث المخفية."
+                }
+            })
+            val params = lp(); params.bottomMargin = 8
+            hiddenList.addView(row, params)
         }
     }
 
@@ -868,34 +914,28 @@ class MainActivity : Activity() {
                 "مرات الاستخدام المؤكد: ${card.usageCount}\n" +
                 "آخر استخدام: ${card.lastUsedAt?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) } ?: "لم يُسجل"}\n\n" +
                 "رقم الكرت: $number"
-            val actions = mutableListOf<String>()
-            actions += "نسخ الرقم"
-            actions += "تأكيد: مستخدم حالياً"
-            actions += "تأكيد: مستخدم سابقاً"
-            actions += "تأكيد: منتهي"
-            actions += "حذف الكرت"
             AlertDialog.Builder(this).setTitle(card.label).setMessage(message)
                 .setPositiveButton("نسخ رقم الكرت") { _, _ ->
                     val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
                     clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Internet card", number))
                     status.text = "تم نسخ رقم الكرت إلى الحافظة."
                 }
-                .setItems(actions.drop(1).toTypedArray()) { _, selected ->
-                    val which = selected + 1
-                        1, 2 -> AlertDialog.Builder(this)
+                .setItems(arrayOf("تأكيد: مستخدم حالياً", "تأكيد: مستخدم سابقاً", "تأكيد: منتهي", "حذف الكرت")) { _, selected ->
+                    when (selected) {
+                        0, 1 -> AlertDialog.Builder(this)
                             .setTitle("تأكيد حالة الكرت")
-                            .setMessage(if (which == 1)
+                            .setMessage(if (selected == 0)
                                 "هل تأكدت من أن هذا الكرت هو الذي أنشأ جلسة الإنترنت الحالية؟ لن يتم اعتباره حالياً دون تأكيدك."
                                 else "هل تأكدت أن هذا الكرت استُخدم سابقاً؟")
                             .setNegativeButton("إلغاء", null)
                             .setPositiveButton("تأكيد") { _, _ ->
-                                db.confirmCardUsed(card.id, current = which == 1)
-                                db.recordEvent("card_status_confirmed", if (which == 1)
+                                db.confirmCardUsed(card.id, current = selected == 0)
+                                db.recordEvent("card_status_confirmed", if (selected == 0)
                                     "أكد المستخدم أن كرتاً محفوظاً هو المستخدم حالياً" else "أكد المستخدم استخدام كرت محفوظ سابقاً")
                                 status.text = "تم تحديث حالة الكرت بناءً على تأكيدك."
                                 showSavedCards()
                             }.show()
-                        3 -> AlertDialog.Builder(this).setTitle("تأكيد انتهاء الكرت")
+                        2 -> AlertDialog.Builder(this).setTitle("تأكيد انتهاء الكرت")
                             .setMessage("لا تختَر هذه الحالة إلا بعد أن تؤكد بوابة الشبكة أن الكرت منتهي الصلاحية.")
                             .setNegativeButton("إلغاء", null)
                             .setPositiveButton("تأكيد الانتهاء") { _, _ ->
@@ -904,7 +944,7 @@ class MainActivity : Activity() {
                                 status.text = "تم تسجيل الكرت كمنتهي بناءً على تأكيدك."
                                 showSavedCards()
                             }.show()
-                        4 -> AlertDialog.Builder(this).setTitle("حذف الكرت")
+                        3 -> AlertDialog.Builder(this).setTitle("حذف الكرت")
                             .setMessage("سيتم حذف النسخة المشفرة من هذا الهاتف نهائياً.")
                             .setNegativeButton("إلغاء", null)
                             .setPositiveButton("حذف") { _, _ ->
@@ -914,6 +954,7 @@ class MainActivity : Activity() {
                                 showSavedCards()
                             }.show()
                     }
+                }
                 }.setNegativeButton("رجوع") { _, _ -> showSavedCards() }.show()
         } catch (e: Exception) {
             status.text = "تعذر قراءة الكرت: ${e.localizedMessage}"
