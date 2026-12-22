@@ -319,57 +319,6 @@ class NetworkDatabase private constructor(context: Context) :
         return rows
     }
 
-    data class AccessPointSummary(
-        val id: Long, val systemId: Long?, val ssid: String, val bssid: String?,
-        val frequencyMhz: Int, val favorite: Boolean, val blocked: Boolean, val lastSeen: Long
-    )
-
-    fun getAccessPoints(): List<AccessPointSummary> {
-        val rows = mutableListOf<AccessPointSummary>()
-        readableDatabase.rawQuery(
-            "SELECT id, system_id, ssid, bssid, frequency_mhz, is_favorite, is_blocked, last_seen FROM access_points ORDER BY is_favorite DESC, last_seen DESC",
-            null
-        ).use { c ->
-            while (c.moveToNext()) rows += AccessPointSummary(
-                c.getLong(0), if (c.isNull(1)) null else c.getLong(1), c.getString(2),
-                c.getString(3), c.getInt(4), c.getInt(5) == 1, c.getInt(6) == 1, c.getLong(7)
-            )
-        }
-        return rows
-    }
-
-    fun savePortalProfile(systemId: Long, landingUrl: String?, host: String?, pageFingerprint: String?) {
-        val values = ContentValues().apply {
-            put("system_id", systemId)
-            put("landing_url", landingUrl)
-            put("host", host?.lowercase())
-            put("page_fingerprint", pageFingerprint)
-            put("detection_method", "http_redirect_and_local_page_hash")
-            put("last_seen", System.currentTimeMillis())
-        }
-        writableDatabase.insert("portal_profiles", null, values)
-    }
-
-    fun updateCardUse(cardId: Long, result: String = "shown_locally") {
-        val values = ContentValues().apply {
-            put("last_used_at", System.currentTimeMillis())
-            put("last_result", result)
-        }
-        writableDatabase.update("saved_cards", values, "id = ?", arrayOf(cardId.toString()))
-    }
-
-    fun deleteCard(cardId: Long): Int =
-        writableDatabase.delete("saved_cards", "id = ?", arrayOf(cardId.toString()))
-
-    fun getEvents(): List<Pair<String, Long>> {
-        val rows = mutableListOf<Pair<String, Long>>()
-        readableDatabase.rawQuery(
-            "SELECT event_type || ': ' || message, created_at FROM monitor_events ORDER BY created_at DESC LIMIT 2000",
-            null
-        ).use { c -> while (c.moveToNext()) rows += c.getString(0) to c.getLong(1) }
-        return rows
-    }
-
     data class SavedCardSummary(
         val id: Long,
         val systemName: String,
