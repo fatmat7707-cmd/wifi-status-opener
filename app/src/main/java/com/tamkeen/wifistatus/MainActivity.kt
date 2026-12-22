@@ -559,17 +559,17 @@ class MainActivity : Activity() {
                     connection.getHeaderField("Location")?.let { URL(URL(probe), it).toString() }
                 else if (connection.responseCode != 204) probe else null
             } catch (e: Exception) { null } finally { connection?.disconnect() }
+            val host = try { portalUrl?.let { Uri.parse(it).host } } catch (_: Exception) { null }
+            val pageHash = if (portalUrl != null) try {
+                val page = network.openConnection(URL(portalUrl)) as HttpURLConnection
+                page.instanceFollowRedirects = true
+                page.connectTimeout = 4000
+                page.readTimeout = 4000
+                val bytes = page.inputStream.use { input -> input.readNBytes(16384) }
+                page.disconnect()
+                MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            } catch (_: Exception) { null } else null
             runOnUiThread {
-                val host = try { portalUrl?.let { Uri.parse(it).host } } catch (_: Exception) { null }
-                val pageHash = if (portalUrl != null) try {
-                    val page = network.openConnection(URL(portalUrl)) as HttpURLConnection
-                    page.instanceFollowRedirects = true
-                    page.connectTimeout = 4000
-                    page.readTimeout = 4000
-                    val bytes = page.inputStream.use { input -> input.readNBytes(16384) }
-                    page.disconnect()
-                    MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-                } catch (_: Exception) { null } else null
                 observeConnectedNetwork(host, portalUrl, pageHash)
                 if (portalUrl != null) try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(portalUrl))) } catch (e: Exception) { }
             }
