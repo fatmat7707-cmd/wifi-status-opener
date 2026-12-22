@@ -65,6 +65,10 @@ class MainActivity : Activity() {
             setOnClickListener { scan() }
         }, lp())
         root.addView(Button(this).apply {
+            text = "حفظ المنظومة الحالية"
+            setOnClickListener { saveCurrentSystem() }
+        }, lp())
+        root.addView(Button(this).apply {
             text = "إعدادات Wi-Fi"
             setOnClickListener { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }
         }, lp())
@@ -165,6 +169,7 @@ class MainActivity : Activity() {
             return
         }
         items.forEach { s ->
+            try { NetworkDatabase.getInstance(this).recordAccessPoint(null, s.SSID, s.BSSID, s.frequency) } catch (_: Exception) { }
             val row = LinearLayout(this).apply {
                 orientation = 1
                 setPadding(12, 10, 12, 10)
@@ -217,6 +222,65 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun currentGatewayIp(): String? = try {
+        val raw = wifi.dhcpInfo.gateway
+        if (raw == 0) null else java.net.InetAddress.getByAddress(byteArrayOf(
+            raw.toByte(), (raw shr 8).toByte(), (raw shr 16).toByte(), (raw shr 24).toByte()
+        )).hostAddress
+    } catch (_: Exception) { null }
+
+    private fun currentSsid(): String? = try {
+        wifi.connectionInfo.ssid.trim('"').takeIf { it.isNotBlank() && it != "<unknown ssid>" }
+    } catch (_: Exception) { null }
+
+    private fun currentBssid(): String? = try {
+        wifi.connectionInfo.bssid?.takeIf { it.isNotBlank() && it != "02:00:00:00:00:00" }
+    } catch (_: Exception) { null }
+
+    private fun observeConnectedNetwork(portalHost: String?) {
+        try {
+            val ssid = currentSsid() ?: return
+            val bssid = currentBssid()
+            val gateway = currentGatewayIp()
+            val db = NetworkDatabase.getInstance(this)
+            db.recordAccessPoint(null, ssid, bssid, wifi.connectionInfo.frequency)
+            val evidence = NetworkIdentityMatcher.Evidence(portalHost = portalHost, gatewayIp = gateway)
+            val best = NetworkIdentityMatcher.findBest(db.getNetworkSystems(), evidence)
+            val strongId = best?.takeIf { it.confidence == NetworkIdentityMatcher.Confidence.STRONG }?.system?.id
+            if (strongId != null) {
+                db.attachAccessPointToSystem(ssid, bssid, strongId)
+                status.text = "تم التعرف بدرجة قوية على منظومة: ${best.system.name}."
+            } else if (best?.confidence == NetworkIdentityMatcher.Confidence.POSSIBLE) {
+                status.text = "منظومة محتملة: ${best.system.name}. لن نستخدم كرتاً قبل التأكيد."
+            }
+            db.recordObservation(strongId, ssid, bssid, gateway, null, portalHost, null,
+                listOfNotNull(portalHost, gateway).joinToString("|").takeIf { it.isNotBlank() })
+        } catch (e: Exception) {
+            status.text = "تعذر حفظ بيانات الشبكة محلياً: ${e.localizedMessage}"
+        }
+    }
+
+    private fun saveCurrentSystem() {
+        val ssid = currentSsid()
+        if (ssid == null) { status.text = "اتصل بشبكة Wi-Fi أولاً ثم احفظ منظومتها."; return }
+        val nameInput = EditText(this).apply { hint = "اسم المنظومة"; setText(ssid) }
+        AlertDialog.Builder(this)
+            .setTitle("حفظ منظومة الإنترنت")
+            .setMessage("سيتم إنشاء هوية مستقلة للمنظومة وربط نقطة البث الحالية بها.")
+            .setView(nameInput)
+            .setNegativeButton("إلغاء", null)
+            .setPositiveButton("حفظ") { _, _ ->
+                try {
+                    val db = NetworkDatabase.getInstance(this)
+                    val gateway = currentGatewayIp()
+                    val id = db.createNetworkSystem(nameInput.text.toString(), gatewayIp = gateway)
+                    db.recordAccessPoint(id, ssid, currentBssid(), wifi.connectionInfo.frequency)
+                    db.recordObservation(id, ssid, currentBssid(), gateway, null, null, null, gateway)
+                    status.text = "حُفظت المنظومة محلياً. يمكن إضافة نقاط بث أخرى بعد فحص مؤشرات الشبكة."
+                } catch (e: Exception) { status.text = "تعذر حفظ المنظومة: ${e.localizedMessage}" }
+            }.show()
+    }
+
     private fun checkConnection() {
         val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
         val network = cm.activeNetwork ?: return
@@ -248,6 +312,8 @@ class MainActivity : Activity() {
                 else if (connection.responseCode != 204) probe else null
             } catch (e: Exception) { null } finally { connection?.disconnect() }
             runOnUiThread {
+                val host = try { portalUrl?.let { Uri.parse(it).host } } catch (_: Exception) { null }
+                observeConnectedNetwork(host)
                 if (portalUrl != null) try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(portalUrl))) } catch (e: Exception) { }
             }
         }.start()
