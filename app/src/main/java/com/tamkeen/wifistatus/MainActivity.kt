@@ -79,6 +79,10 @@ class MainActivity : Activity() {
             setOnClickListener { linkCurrentAccessPoint() }
         }, lp())
         root.addView(Button(this).apply {
+            text = "إدارة الكروت المحفوظة"
+            setOnClickListener { showSavedCards() }
+        }, lp())
+        root.addView(Button(this).apply {
             text = "إعدادات Wi-Fi"
             setOnClickListener { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }
         }, lp())
@@ -318,6 +322,37 @@ class MainActivity : Activity() {
         } else {
             status.text = "متصل بشبكة Wi-Fi، لكن Android لم يؤكد صلاحية الإنترنت بعد."
         }
+    }
+
+    private fun showSavedCards() {
+        val db = NetworkDatabase.getInstance(this)
+        val cards = db.getSavedCards()
+        if (cards.isEmpty()) {
+            status.text = "لا توجد كروت محفوظة حتى الآن."
+            return
+        }
+        val labels = cards.map { "${it.label} — ${it.systemName}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("الكروت المحفوظة محلياً")
+            .setItems(labels) { _, index ->
+                val selected = cards[index]
+                try {
+                    val number = db.readCard(selected.id)
+                    if (number.isNullOrBlank()) {
+                        status.text = "تعذر فك تشفير الكرت. تحقق من سلامة مفتاح الهاتف."
+                    } else {
+                        AlertDialog.Builder(this)
+                            .setTitle(selected.label)
+                            .setMessage("المنظومة: ${selected.systemName}\n\nرقم الكرت:\n$number")
+                            .setPositiveButton("إخفاء", null)
+                            .show()
+                    }
+                } catch (e: Exception) {
+                    status.text = "تعذر قراءة الكرت: ${e.localizedMessage}"
+                }
+            }
+            .setNegativeButton("إغلاق", null)
+            .show()
     }
 
     private fun linkCurrentAccessPoint() {
