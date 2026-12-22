@@ -33,7 +33,7 @@ class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("wifi_memory", MODE_PRIVATE) }
     private val portals get() = prefs.getStringSet("portals", emptySet()) ?: emptySet()
     private val receiver = object : BroadcastReceiver() {
-        override fun onReceive(c: Context?, i: Intent?) { render() }
+        override fun onReceive(c: Context?, i: Intent?) { render(); updateConnectionIndicator() }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -141,7 +141,11 @@ class MainActivity : Activity() {
         list = LinearLayout(this).apply { orientation = 1 }
         root.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(ScrollView(this).apply { addView(root) })
-        val scanFilter = IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)
+        val scanFilter = IntentFilter().apply {
+            addAction(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)
+            addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)
+            addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
+        }
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(receiver, scanFilter, Context.RECEIVER_NOT_EXPORTED)
         } else {
@@ -364,9 +368,40 @@ class MainActivity : Activity() {
             updateMonitorButton()
             render()
             checkConnection()
+            updateConnectionIndicator()
         }
     }
 
+    private fun updateConnectionIndicator() {
+        if (!::connectedName.isInitialized || !::signalBar.isInitialized || !::signalText.isInitialized) return
+        try {
+            val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+            val active = cm.activeNetwork
+            val caps = active?.let { cm.getNetworkCapabilities(it) }
+            if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) != true) {
+                connectedName.text = "غير متصل بشبكة Wi-Fi"
+                signalBar.progress = 0
+                signalText.text = "قوة الإشارة: لا توجد إشارة"
+                return
+            }
+            val ssid = currentSsid() ?: "اسم الشبكة غير متاح"
+            val rssi = try { wifi.connectionInfo.rssi } catch (_: Exception) { -100 }
+            val level = if (rssi <= -100) 0 else if (rssi >= -50) 4 else ((rssi + 100) / 12.5).toInt().coerceIn(0, 4)
+            val state = when {
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) -> "متصل • يتطلب تسجيل الدخول"
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) -> "متصل بالإنترنت"
+                else -> "متصل • يجري التحقق من الإنترنت"
+            }
+            connectedName.text = state + "\nالشبكة: " + ssid
+            signalBar.progress = level
+            val levels = listOf("ضعيفة جداً", "ضعيفة", "متوسطة", "جيدة", "ممتازة")
+            signalText.text = "قوة الإشارة: " + levels[level] + " • " + rssi + " dBm"
+        } catch (_: Exception) {
+            connectedName.text = "تعذر قراءة حالة اتصال Wi-Fi"
+            signalBar.progress = 0
+            signalText.text = "قوة الإشارة غير متاحة"
+        }
+    }
     private fun currentGatewayIp(): String? = try {
         val raw = wifi.dhcpInfo.gateway
         if (raw == 0) null else java.net.InetAddress.getByAddress(byteArrayOf(
