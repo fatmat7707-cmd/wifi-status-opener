@@ -3,6 +3,7 @@ package com.tamkeen.wifistatus
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.TimePickerDialog
 import android.content.*
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
@@ -92,6 +93,10 @@ class MainActivity : Activity() {
             setOnClickListener { exportReport() }
         }, lp())
         root.addView(Button(this).apply {
+            text = "إعدادات المراقبة والبطارية والجدولة"
+            setOnClickListener { showMonitorSettings() }
+        }, lp())
+        root.addView(Button(this).apply {
             text = "إعدادات Wi-Fi"
             setOnClickListener { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }
         }, lp())
@@ -116,6 +121,70 @@ class MainActivity : Activity() {
     }
 
     private fun lp() = LinearLayout.LayoutParams(-1, -2)
+
+
+    private fun refreshMonitorService() {
+        if (!prefs.getBoolean("monitor_enabled", false)) return
+        val intent = Intent(this, WifiScanService::class.java).setAction(WifiScanService.ACTION_START)
+        try {
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
+        } catch (e: Exception) {
+            status.text = "تعذر تحديث إعدادات المراقبة: ${e.localizedMessage}"
+        }
+    }
+
+    private fun showMonitorSettings() {
+        val interval = prefs.getInt("scan_interval_minutes", 5)
+        val saver = prefs.getBoolean("battery_saver", true)
+        val scheduled = prefs.getBoolean("schedule_enabled", false)
+        val start = prefs.getInt("schedule_start_minute", 8 * 60)
+        val end = prefs.getInt("schedule_end_minute", 22 * 60)
+        fun timeLabel(value: Int): String = "%02d:%02d".format(value / 60, value % 60)
+        val items = arrayOf(
+            "فترة الفحص: كل $interval دقيقة",
+            "توفير البطارية: ${if (saver) "مفعّل (10 دقائق كحد أدنى)" else "متوقف"}",
+            "الجدولة: ${if (scheduled) "مفعّلة" else "متوقفة"}",
+            "وقت بدء الفحص: ${timeLabel(start)}",
+            "وقت إيقاف الفحص: ${timeLabel(end)}"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("إعدادات المراقبة")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> {
+                        val options = arrayOf("1 دقيقة", "3 دقائق", "5 دقائق", "10 دقائق", "15 دقيقة")
+                        val values = intArrayOf(1, 3, 5, 10, 15)
+                        AlertDialog.Builder(this).setTitle("فترة الفحص")
+                            .setItems(options) { _, selected ->
+                                prefs.edit().putInt("scan_interval_minutes", values[selected]).apply()
+                                refreshMonitorService()
+                                showMonitorSettings()
+                            }.setNegativeButton("إلغاء", null).show()
+                    }
+                    1 -> {
+                        prefs.edit().putBoolean("battery_saver", !saver).apply()
+                        refreshMonitorService()
+                        showMonitorSettings()
+                    }
+                    2 -> {
+                        prefs.edit().putBoolean("schedule_enabled", !scheduled).apply()
+                        refreshMonitorService()
+                        showMonitorSettings()
+                    }
+                    3, 4 -> {
+                        val initial = if (which == 3) start else end
+                        TimePickerDialog(this, { _, hour, minute ->
+                            val value = hour * 60 + minute
+                            prefs.edit().putInt(if (which == 3) "schedule_start_minute" else "schedule_end_minute", value).apply()
+                            refreshMonitorService()
+                            showMonitorSettings()
+                        }, initial / 60, initial % 60, true).show()
+                    }
+                }
+            }
+            .setNegativeButton("إغلاق", null)
+            .show()
+    }
 
     private fun updateMonitorButton() {
         val running = prefs.getBoolean("monitor_enabled", false)
