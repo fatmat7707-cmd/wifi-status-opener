@@ -26,6 +26,7 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var list: LinearLayout
     private lateinit var monitorButton: Button
+    private var pendingBackupPassphrase: String? = null
     private val prefs by lazy { getSharedPreferences("wifi_memory", MODE_PRIVATE) }
     private val portals get() = prefs.getStringSet("portals", emptySet()) ?: emptySet()
     private val receiver = object : BroadcastReceiver() {
@@ -95,6 +96,14 @@ class MainActivity : Activity() {
         root.addView(Button(this).apply {
             text = "إعدادات المراقبة والبطارية والجدولة"
             setOnClickListener { showMonitorSettings() }
+        }, lp())
+        root.addView(Button(this).apply {
+            text = "إنشاء نسخة احتياطية مشفرة"
+            setOnClickListener { startBackupFlow() }
+        }, lp())
+        root.addView(Button(this).apply {
+            text = "استعادة نسخة احتياطية"
+            setOnClickListener { startRestoreFlow() }
         }, lp())
         root.addView(Button(this).apply {
             text = "إعدادات Wi-Fi"
@@ -505,28 +514,109 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated API retained for device compatibility")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != 81 || resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         try {
-            val db = NetworkDatabase.getInstance(this)
-            val systems = db.getNetworkSystems()
-            contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { out ->
-                out.write("type,value,system,bssid,status,timestamp\n")
-                db.getAccessPoints().forEach { point ->
-                    val system = systems.firstOrNull { it.id == point.systemId }?.name ?: ""
-                    out.write("access_point,\"" + csv(point.ssid) + "\",\"" + csv(system) +
-                        "\",\"" + csv(point.bssid ?: "") + "\",\"" +
-                        (if (point.blocked) "blocked" else if (point.favorite) "favorite" else "normal") +
-                        "\"," + point.lastSeen + "\n")
+            when (requestCode) {
+                81 -> {
+                    val db = NetworkDatabase.getInstance(this)
+                    val systems = db.getNetworkSystems()
+                    contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { out ->
+                        out.write("type,value,system,bssid,status,timestamp\\n")
+                        db.getAccessPoints().forEach { point ->
+                            val system = systems.firstOrNull { it.id == point.systemId }?.name ?: ""
+                            out.write("access_point,\\"" + csv(point.ssid) + "\",\\"" + csv(system) +
+                                "\",\\"" + csv(point.bssid ?: "") + "\",\\"" +
+                                (if (point.blocked) "blocked" else if (point.favorite) "favorite" else "normal") +
+                                "\"," + point.lastSeen + "\\n")
+                        }
+                        db.getEvents().forEach { event ->
+                            out.write("event,\\"" + csv(event.first) + "\",,,, " + event.second + "\\n")
+                        }
+                    } ?: throw IllegalStateException("تعذر فتح ملف التصدير")
+                    status.text = "تم تصدير التقرير بصيغة CSV."
                 }
-                db.getEvents().forEach { event ->
-                    out.write("event,\"" + csv(event.first) + "\",,,, " + event.second + "\n")
+                82 -> {
+                    val passphrase = pendingBackupPassphrase ?: throw IllegalStateException("عبارة مرور النسخة غير متاحة.")
+                    val encrypted = SecureBackup.encrypt(NetworkDatabase.getInstance(this).exportBackupJson(), passphrase)
+                    contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(encrypted) }
+                        ?: throw IllegalStateException("تعذر إنشاء ملف النسخة الاحتياطية.")
+                    pendingBackupPassphrase = null
+                    status.text = "تم إنشاء نسخة احتياطية مشفرة. احتفظ بعبارة المرور؛ لا يمكن استعادتها بدونها."
                 }
-            } ?: throw IllegalStateException("تعذر فتح ملف التصدير")
-            status.text = "تم تصدير التقرير بصيغة CSV."
+                83 -> {
+                    val encrypted = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                        ?: throw IllegalStateException("تعذر قراءة ملف النسخة الاحتياطية.")
+                    promptRestorePassphrase(encrypted)
+                }
+            }
         } catch (e: Exception) {
-            status.text = "تعذر تصدير التقرير: " + e.localizedMessage
+            pendingBackupPassphrase = null
+            status.text = "تعذرت العملية: ${e.localizedMessage}"
         }
+    }
+
+    private fun startBackupFlow() {
+        val pass = EditText(this).apply {
+            hint = "عبارة مرور قوية (10 أحرف على الأقل)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val confirm = EditText(this).apply {
+            hint = "تأكيد عبارة المرور"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val box = LinearLayout(this).apply {
+            orientation = 1
+            setPadding(32, 8, 32, 0)
+            addView(pass)
+            addView(confirm)
+        }
+        AlertDialog.Builder(this).setTitle("نسخة احتياطية مشفرة")
+            .setMessage("تُشفّر بيانات المنظومات ونقاط البث والكروت بكلمة مرور. أرقام الكروت لا تحفظ مكشوفة في الملف.")
+            .setView(box).setNegativeButton("إلغاء", null)
+            .setPositiveButton("متابعة") { _, _ ->
+                val first = pass.text.toString()
+                if (first.length < 10 || first != confirm.text.toString()) {
+                    status.text = "عبارة المرور قصيرة أو غير متطابقة."
+                    return@setPositiveButton
+                }
+                pendingBackupPassphrase = first
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/json"
+                    putExtra(Intent.EXTRA_TITLE, "wifi-manager-backup.json")
+                }
+                startActivityForResult(intent, 82)
+            }.show()
+    }
+
+    private fun startRestoreFlow() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+        }
+        startActivityForResult(intent, 83)
+    }
+
+    private fun promptRestorePassphrase(encrypted: String) {
+        val input = EditText(this).apply {
+            hint = "عبارة مرور النسخة الاحتياطية"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        AlertDialog.Builder(this).setTitle("استعادة النسخة الاحتياطية")
+            .setMessage("سيتم استبدال البيانات المحلية الحالية ببيانات النسخة. أنشئ نسخة حالية أولاً إذا أردت الاحتفاظ بها.")
+            .setView(input).setNegativeButton("إلغاء", null)
+            .setPositiveButton("فك التشفير والاستعادة") { _, _ ->
+                try {
+                    val json = SecureBackup.decrypt(encrypted, input.text.toString())
+                    NetworkDatabase.getInstance(this).restoreBackupJson(json)
+                    NetworkDatabase.getInstance(this).recordEvent("backup_restored", "تمت استعادة نسخة مشفرة محلياً")
+                    status.text = "تمت الاستعادة وإعادة تشفير الكروت بمفتاح Android Keystore لهذا الهاتف."
+                    render()
+                } catch (e: Exception) {
+                    status.text = "فشلت الاستعادة. تحقق من عبارة المرور وسلامة الملف: ${e.localizedMessage}"
+                }
+            }.show()
     }
 
     private fun csv(value: String): String =
