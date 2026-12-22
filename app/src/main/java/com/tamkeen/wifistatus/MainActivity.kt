@@ -1110,6 +1110,10 @@ class MainActivity : Activity() {
         }
         val ssid = currentSsid()
         val systemId = db.getCardSystemId(card.id)
+        if (systemId == null) {
+            status.text = "تعذر تحديد المنظومة المرتبطة بهذا الكرت."
+            return
+        }
         if (ssid.isNullOrBlank() || db.getAccessPointSystemId(ssid, currentBssid()) != systemId) {
             status.text = "لم يتم التأكد أن الشبكة الحالية تابعة لمنظومة «${card.systemName}». اربط نقطة البث بالمنظومة أو اتصل بنقطة بث مسجلة لها أولاً."
             return
