@@ -226,17 +226,12 @@ class NetworkDatabase private constructor(context: Context) :
         return writableDatabase.insertOrThrow("network_observations", null, values)
     }
 
-    data class SystemFingerprint(
-        val id: Long, val name: String, val portalHost: String?,
-        val gatewayIp: String?, val gatewayMac: String?, val publicIp: String?
-    )
-
-    fun getNetworkSystems(): List<SystemFingerprint> {
-        val rows = mutableListOf<SystemFingerprint>()
+    fun getNetworkSystems(): List<NetworkIdentityMatcher.SystemFingerprint> {
+        val rows = mutableListOf<NetworkIdentityMatcher.SystemFingerprint>()
         readableDatabase.rawQuery(
             "SELECT id, display_name, portal_host, gateway_ip, gateway_mac, public_ip FROM network_systems ORDER BY updated_at DESC", null
         ).use { c ->
-            while (c.moveToNext()) rows += SystemFingerprint(
+            while (c.moveToNext()) rows += NetworkIdentityMatcher.SystemFingerprint(
                 c.getLong(0), c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getString(5)
             )
         }
@@ -333,6 +328,23 @@ class NetworkDatabase private constructor(context: Context) :
             """SELECT c.id, s.display_name, c.label, c.created_at, c.status
                FROM saved_cards c JOIN network_systems s ON s.id = c.system_id
                ORDER BY c.created_at DESC""", null
+        ).use { cursor ->
+            while (cursor.moveToNext()) cards += SavedCardSummary(
+                cursor.getLong(0), cursor.getString(1), cursor.getString(2),
+                cursor.getLong(3), cursor.getString(4)
+            )
+        }
+        return cards
+    }
+
+
+    fun getSavedCardsForSystem(systemId: Long): List<SavedCardSummary> {
+        val cards = mutableListOf<SavedCardSummary>()
+        readableDatabase.rawQuery(
+            """SELECT c.id, s.display_name, c.label, c.created_at, c.status
+               FROM saved_cards c JOIN network_systems s ON s.id = c.system_id
+               WHERE c.system_id = ? ORDER BY c.created_at DESC""",
+            arrayOf(systemId.toString())
         ).use { cursor ->
             while (cursor.moveToNext()) cards += SavedCardSummary(
                 cursor.getLong(0), cursor.getString(1), cursor.getString(2),
