@@ -214,6 +214,16 @@ class NetworkDatabase private constructor(context: Context) :
     }
 
     /** Decrypts a card locally for use; callers should never log or transmit the returned value. */
+    /** Returns the owning Internet-system ID without exposing the encrypted card value. */
+    fun getCardSystemId(cardId: Long): Long? {
+        readableDatabase.rawQuery(
+            "SELECT system_id FROM saved_cards WHERE id = ? LIMIT 1",
+            arrayOf(cardId.toString())
+        ).use { cursor ->
+            return if (cursor.moveToFirst()) cursor.getLong(0) else null
+        }
+    }
+
     fun readCard(cardId: Long): String? {
         val cursor = readableDatabase.rawQuery(
             "SELECT encrypted_value, initialization_vector FROM saved_cards WHERE id = ? LIMIT 1",
