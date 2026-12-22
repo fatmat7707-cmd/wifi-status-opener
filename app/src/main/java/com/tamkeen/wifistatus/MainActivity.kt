@@ -317,8 +317,8 @@ class MainActivity : Activity() {
                 setTextColor(0xFF52677A.toInt())
             })
             row.addView(Button(this).apply {
-                text = "اختيار الشبكة والاتصال"
-                setOnClickListener { suggest(s.SSID) }
+                text = "الانتقال إلى هذه الشبكة"
+                setOnClickListener { requestWifiConnection(s.SSID) }
             })
             val point = savedPoints.firstOrNull { it.ssid == s.SSID && (it.bssid == s.BSSID || it.bssid == null) }
             row.addView(Button(this).apply {
@@ -343,6 +343,44 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun requestWifiConnection(ssid: String) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            status.text = "يتطلب طلب الاتصال المباشر Android 10 أو أحدث. افتح إعدادات Wi-Fi لاختيار الشبكة."
+            startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+            return
+        }
+        try {
+            val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+            val specifier = WifiNetworkSpecifier.Builder().setSsid(ssid).build()
+            val request = android.net.NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .setNetworkSpecifier(specifier)
+                .build()
+            status.text = "نطلب الاتصال بـ " + ssid + ". وافق على نافذة Android إذا ظهرت."
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    runOnUiThread {
+                        status.text = "تم الاتصال بالشبكة المختارة: " + ssid + ". جارٍ فحص صفحة الدخول..."
+                        updateConnectionIndicator()
+                        openPortal(network)
+                    }
+                }
+                override fun onUnavailable() {
+                    runOnUiThread { status.text = "لم يتم الاتصال بالشبكة المختارة. ربما رُفض الطلب أو لم تعد متاحة." }
+                }
+                override fun onLost(network: Network) {
+                    runOnUiThread {
+                        status.text = "انقطع الاتصال بالشبكة المطلوبة."
+                        updateConnectionIndicator()
+                    }
+                }
+            }
+            cm.requestNetwork(request, callback, 30000)
+        } catch (e: Exception) {
+            status.text = "تعذر طلب الاتصال: " + (e.localizedMessage ?: "خطأ غير معروف")
+            try { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) } catch (_: Exception) { }
+        }
+    }
     private fun suggest(ssid: String) {
         if (Build.VERSION.SDK_INT < 29) {
             status.text = "الاتصال التلقائي بهذه الطريقة يتطلب Android 10 أو أحدث."
