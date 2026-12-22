@@ -81,6 +81,7 @@ class NetworkDatabase private constructor(context: Context) :
                 last_used_at INTEGER,
                 status TEXT NOT NULL DEFAULT 'saved',
                 last_result TEXT,
+                usage_count INTEGER NOT NULL DEFAULT 0,
                 FOREIGN KEY(system_id) REFERENCES network_systems(id) ON DELETE CASCADE
             )
         """.trimIndent())
@@ -122,6 +123,22 @@ class NetworkDatabase private constructor(context: Context) :
         if (oldVersion < 2) {
             db.execSQL("ALTER TABLE saved_cards ADD COLUMN usage_count INTEGER NOT NULL DEFAULT 0")
             db.execSQL("UPDATE saved_cards SET status = CASE WHEN last_used_at IS NULL THEN 'new' ELSE 'previously_used' END")
+        }
+        if (oldVersion < 3) {
+            // Some v2 installs were created without this column; check before adding it.
+            var hasUsageCount = false
+            db.rawQuery("PRAGMA table_info(saved_cards)", null).use { cursor ->
+                val nameIndex = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameIndex >= 0 && cursor.getString(nameIndex) == "usage_count") {
+                        hasUsageCount = true
+                        break
+                    }
+                }
+            }
+            if (!hasUsageCount) {
+                db.execSQL("ALTER TABLE saved_cards ADD COLUMN usage_count INTEGER NOT NULL DEFAULT 0")
+            }
         }
     }
 
@@ -369,6 +386,16 @@ class NetworkDatabase private constructor(context: Context) :
     }
 
 
+    /** Returns the most recently observed HTML landing page for a known Internet system. */
+    fun getLatestPortalUrl(systemId: Long): String? {
+        readableDatabase.rawQuery(
+            "SELECT landing_url FROM portal_profiles WHERE system_id = ? AND landing_url IS NOT NULL AND trim(landing_url) != '' ORDER BY last_seen DESC LIMIT 1",
+            arrayOf(systemId.toString())
+        ).use { cursor ->
+            return if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }
+
     fun getSavedCardsForSystem(systemId: Long): List<SavedCardSummary> {
         val cards = mutableListOf<SavedCardSummary>()
         readableDatabase.rawQuery(
@@ -517,7 +544,7 @@ class NetworkDatabase private constructor(context: Context) :
 
     companion object {
         private const val DATABASE_NAME = "wifi_network_manager.db"
-        private const val DATABASE_VERSION = 2
+        private const val DATABASE_VERSION = 3
 
         @Volatile private var instance: NetworkDatabase? = null
 
