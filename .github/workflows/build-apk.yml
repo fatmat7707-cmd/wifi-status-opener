@@ -28,7 +28,7 @@ jobs:
       - name: Install Android SDK packages
         timeout-minutes: 12
         run: |
-          set -euo pipefail
+          set -eu
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses
           for attempt in 1 2 3; do
