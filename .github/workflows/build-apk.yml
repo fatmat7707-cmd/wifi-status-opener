@@ -26,9 +26,22 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Install Android SDK packages
+        timeout-minutes: 12
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          set -euo pipefail
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses
+          for attempt in 1 2 3; do
+            if "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "platform-tools"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Android SDK installation failed after 3 attempts."
+              exit 1
+            fi
+            echo "SDK installation attempt $attempt failed; retrying in 15 seconds."
+            sleep 15
+          done
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
