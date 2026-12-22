@@ -17,11 +17,18 @@ object NetworkIdentityMatcher {
             if (sameMac(system.gatewayMac, evidence.gatewayMac)) { score += 35; signals++ }
             if (same(system.publicIp, evidence.publicIp)) { score += 15; signals++ }
             if (signals == 0) null else Match(system, score.coerceAtMost(100), when {
-                score >= 75 && signals >= 2 -> Confidence.STRONG
+                score >= 70 && signals >= 2 -> Confidence.STRONG
                 score >= 35 && signals >= 2 -> Confidence.POSSIBLE
                 else -> Confidence.WEAK
             }, signals)
-        }.maxByOrNull { it.score }
+        }.sortedByDescending { it.score }.let { matches ->
+            val best = matches.firstOrNull() ?: return@let null
+            val second = matches.getOrNull(1)
+            // A tie between separate systems is ambiguous; never auto-attach on a tie.
+            if (second != null && second.score == best.score) {
+                best.copy(confidence = Confidence.POSSIBLE)
+            } else best
+        }
 
     private fun same(a: String?, b: String?) =
         !a.isNullOrBlank() && !b.isNullOrBlank() && a.trim() == b.trim()
