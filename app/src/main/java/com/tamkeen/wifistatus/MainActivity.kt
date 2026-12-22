@@ -582,7 +582,8 @@ class MainActivity : Activity() {
             val rootUrl = systemId?.let { db.getLatestPortalUrl(it) }?.let(::portalRootUrl)
                 ?: system?.portalHost?.let { portalRootUrl("http://$it/") }
             if (rootUrl.isNullOrBlank()) {
-                status.text = "لم يُحفظ عنوان الصفحة الرئيسية لهذه المنظومة بعد. افتح بوابة الشبكة أولاً حتى يتعرف التطبيق على عنوانها."
+                status.text = "جارٍ اكتشاف عنوان الصفحة الرئيسية للبوابة..."
+                openPortal(active)
                 return
             }
             status.text = "جارٍ فتح الصفحة الرئيسية للبوابة..."
@@ -1121,7 +1122,8 @@ class MainActivity : Activity() {
         val rootUrl = db.getLatestPortalUrl(systemId)?.let(::portalRootUrl)
             ?: db.getNetworkSystems().firstOrNull { it.id == systemId }?.portalHost?.let { portalRootUrl("http://$it/") }
         if (rootUrl.isNullOrBlank()) {
-            status.text = "لا يوجد عنوان صفحة رئيسية محفوظ لهذه المنظومة. افتح بوابة الشبكة أولاً حتى يتعرف التطبيق على عنوانها."
+            status.text = "جارٍ اكتشاف الصفحة الرئيسية لمنظومة الكرت..."
+            openPortal(active, number)
             return
         }
         openPortalHome(active, rootUrl, number)
@@ -1221,7 +1223,7 @@ class MainActivity : Activity() {
             }.show()
     }
 
-    private fun openPortal(network: Network) {
+    private fun openPortal(network: Network, cardNumber: String? = null) {
         if (portalLookupInProgress) {
             status.text = "يجري بالفعل فحص صفحة تسجيل الدخول. لن نفتح نافذة أخرى."
             return
@@ -1306,16 +1308,17 @@ class MainActivity : Activity() {
                 portalLookupInProgress = false
                 if (portalUrl != null) {
                     val now = android.os.SystemClock.elapsedRealtime()
-                    if (lastPortalLaunchUrl == portalUrl && now - lastPortalLaunchAt < 8000L) {
+                    if (cardNumber.isNullOrBlank() && lastPortalLaunchUrl == portalUrl && now - lastPortalLaunchAt < 8000L) {
                         status.text = "صفحة تسجيل الدخول فُتحت للتو. لن نكرر فتحها."
                         return@runOnUiThread
                     }
                     lastPortalLaunchUrl = portalUrl
                     lastPortalLaunchAt = now
                     observeConnectedNetwork(host, portalUrl, pageHash)
-                    status.text = "تم تحديد صفحة تسجيل الدخول الخاصة بالإنترنت. جارٍ فتحها مرة واحدة..."
-                    try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(portalUrl))) }
-                    catch (_: Exception) { status.text = "تعذر فتح صفحة تسجيل الدخول في المتصفح." }
+                    status.text = if (cardNumber.isNullOrBlank())
+                        "تم تحديد الصفحة الرئيسية للبوابة. جارٍ فتحها مرة واحدة..."
+                    else "تم تحديد الصفحة الرئيسية للمنظومة. جارٍ فتحها وتعبئة الكرت..."
+                    openPortalHome(network, portalUrl, cardNumber)
                 } else {
                     val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
                     val captive = cm.getNetworkCapabilities(network)
