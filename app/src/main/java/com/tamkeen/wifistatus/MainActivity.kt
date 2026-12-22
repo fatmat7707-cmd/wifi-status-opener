@@ -75,6 +75,10 @@ class MainActivity : Activity() {
             setOnClickListener { saveCardManually() }
         }, lp())
         root.addView(Button(this).apply {
+            text = "ربط نقطة البث الحالية بمنظومة"
+            setOnClickListener { linkCurrentAccessPoint() }
+        }, lp())
+        root.addView(Button(this).apply {
             text = "إعدادات Wi-Fi"
             setOnClickListener { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }
         }, lp())
@@ -314,6 +318,40 @@ class MainActivity : Activity() {
         } else {
             status.text = "متصل بشبكة Wi-Fi، لكن Android لم يؤكد صلاحية الإنترنت بعد."
         }
+    }
+
+    private fun linkCurrentAccessPoint() {
+        val ssid = currentSsid()
+        if (ssid.isNullOrBlank()) {
+            status.text = "اتصل بنقطة البث التي تريد ربطها أولاً."
+            return
+        }
+        val db = NetworkDatabase.getInstance(this)
+        val systems = db.getNetworkSystems()
+        if (systems.isEmpty()) {
+            status.text = "لا توجد منظومات محفوظة. احفظ منظومة أولاً."
+            return
+        }
+        val selector = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                systems.map { it.name })
+        }
+        AlertDialog.Builder(this)
+            .setTitle("ربط نقطة بث بمنظومة")
+            .setMessage("نقطة البث الحالية: $ssid\nسيتم ربطها بالمنظومة المختارة يدوياً.")
+            .setView(selector)
+            .setNegativeButton("إلغاء", null)
+            .setPositiveButton("ربط") { _, _ ->
+                try {
+                    val chosen = systems[selector.selectedItemPosition]
+                    db.recordAccessPoint(null, ssid, currentBssid(), wifi.connectionInfo.frequency)
+                    db.attachAccessPointToSystem(ssid, currentBssid(), chosen.id)
+                    db.recordEvent("access_point_linked", "تم ربط نقطة بث بمنظومة محفوظة يدوياً")
+                    status.text = "تم ربط نقطة البث بالمنظومة: ${chosen.name}"
+                } catch (e: Exception) {
+                    status.text = "تعذر ربط نقطة البث: ${e.localizedMessage}"
+                }
+            }.show()
     }
 
     private fun saveCardManually() {
