@@ -36,6 +36,18 @@ class CardVaultDeviceTest {
         assertEquals(originalCard, restoredCard)
     }
 
+
+    @Test fun twoDifferentAccessPointsCanBelongToOneInternetSystem() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = NetworkDatabase.getInstance(context)
+        val systemId = db.createNetworkSystem("Multi AP test")
+        db.recordAccessPoint(systemId, "Site-WiFi-East", "02:00:00:00:01:01", 2412)
+        db.recordAccessPoint(null, "Site-WiFi-West", "02:00:00:00:02:02", 5180)
+        db.attachAccessPointToSystem("Site-WiFi-West", "02:00:00:00:02:02", systemId)
+        assertEquals(systemId, db.getAccessPointSystemId("Site-WiFi-East", "02:00:00:00:01:01"))
+        assertEquals(systemId, db.getAccessPointSystemId("Site-WiFi-West", "02:00:00:00:02:02"))
+    }
+
     @Test fun wrongBackupPassphraseIsRejected() {
         val encrypted = SecureBackup.encrypt("{\"backupVersion\":1}", "correct-test-passphrase")
         var rejected = false
