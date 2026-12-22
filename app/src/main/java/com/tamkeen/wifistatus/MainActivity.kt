@@ -574,12 +574,115 @@ class MainActivity : Activity() {
         val active = cm.activeNetwork
         val caps = active?.let { cm.getNetworkCapabilities(it) }
         if (active != null && caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
-            status.text = "جارٍ فتح صفحة الشبكة المتصلة..."
-            openPortal(active)
+            val ssid = currentSsid()
+            val systemId = if (!ssid.isNullOrBlank())
+                NetworkDatabase.getInstance(this).getAccessPointSystemId(ssid, currentBssid()) else null
+            val db = NetworkDatabase.getInstance(this)
+            val system = systemId?.let { id -> db.getNetworkSystems().firstOrNull { it.id == id } }
+            val rootUrl = systemId?.let { db.getLatestPortalUrl(it) }?.let(::portalRootUrl)
+                ?: system?.portalHost?.let { portalRootUrl("http://$it/") }
+            if (rootUrl.isNullOrBlank()) {
+                status.text = "لم يُحفظ عنوان الصفحة الرئيسية لهذه المنظومة بعد. افتح بوابة الشبكة أولاً حتى يتعرف التطبيق على عنوانها."
+                return
+            }
+            status.text = "جارٍ فتح الصفحة الرئيسية للبوابة..."
+            openPortalHome(active, rootUrl, null)
         } else {
-            status.text = "لا يوجد اتصال Wi-Fi نشط. سيتم فتح إعدادات الشبكات."
-            try { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) } catch (_: Exception) { }
+            status.text = "لا يوجد اتصال Wi-Fi نشط. اختر الشبكة أولاً."
         }
+    }
+
+    /** Converts a detected login/landing URL to the portal site's root URL. */
+    private fun portalRootUrl(rawUrl: String): String? = try {
+        val uri = Uri.parse(rawUrl.trim())
+        val scheme = uri.scheme?.lowercase()
+        val host = uri.host
+        if ((scheme != "http" && scheme != "https") || host.isNullOrBlank()) null
+        else Uri.Builder().scheme(scheme).encodedAuthority(uri.encodedAuthority)
+            .encodedPath("/").build().toString()
+    } catch (_: Exception) { null }
+
+    /**
+     * Opens the portal root in an in-app WebView. When a card is supplied, it fills
+     * exactly one visible, enabled form field and never submits the form.
+     */
+    private fun openPortalHome(network: Network, rootUrl: String, cardNumber: String?) {
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        val previousNetwork = cm.activeNetwork
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !cm.bindProcessToNetwork(network)) {
+            status.text = "تعذر توجيه صفحة البوابة عبر اتصال Wi-Fi الحالي."
+            return
+        }
+        val webView = android.webkit.WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.javaScriptCanOpenWindowsAutomatically = false
+            setBackgroundColor(android.graphics.Color.WHITE)
+            webViewClient = object : android.webkit.WebViewClient() {
+                override fun onPageFinished(view: android.webkit.WebView, url: String) {
+                    super.onPageFinished(view, url)
+                    if (cardNumber.isNullOrBlank()) return
+                    val quoted = org.json.JSONObject.quote(cardNumber)
+                    val script = """
+                        (function () {
+                          if (window.__wifiCardFillResult) return window.__wifiCardFillResult;
+                          const candidates = Array.from(document.querySelectorAll('input, textarea'))
+                            .filter(el => {
+                              const type = (el.getAttribute('type') || 'text').toLowerCase();
+                              const excluded = ['hidden','submit','button','checkbox','radio','file','image','reset'];
+                              const rect = el.getBoundingClientRect();
+                              const style = window.getComputedStyle(el);
+                              return !excluded.includes(type) && !el.disabled && !el.readOnly &&
+                                rect.width > 0 && rect.height > 0 &&
+                                style.visibility !== 'hidden' && style.display !== 'none';
+                            });
+                          if (candidates.length !== 1) {
+                            window.__wifiCardFillResult = candidates.length === 0 ? 'no_field' : 'ambiguous';
+                            return window.__wifiCardFillResult;
+                          }
+                          const field = candidates[0];
+                          const value = $quoted;
+                          const proto = field.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+                          const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+                          if (setter) setter.call(field, value); else field.value = value;
+                          field.dispatchEvent(new Event('input', { bubbles: true }));
+                          field.dispatchEvent(new Event('change', { bubbles: true }));
+                          field.focus();
+                          window.__wifiCardFillResult = 'filled';
+                          return 'filled';
+                        })();
+                    """.trimIndent()
+                    view.evaluateJavascript(script) { result ->
+                        runOnUiThread {
+                            status.text = when (result?.trim('"')) {
+                                "filled" -> "تمت تعبئة رقم الكرت في خانة الصفحة. راجع الرقم ثم اضغط تسجيل الدخول بنفسك."
+                                "ambiguous" -> "ظهرت عدة خانات إدخال؛ لم يضع التطبيق الكرت في خانة غير مؤكدة. اختر الخانة المناسبة وأدخل الرقم يدوياً."
+                                "no_field" -> "لم تظهر خانة إدخال واحدة واضحة في الصفحة الحالية. لم يتم إرسال الكرت."
+                                else -> "فُتحت الصفحة الرئيسية. إذا لم يظهر الرقم تلقائياً، تحقق من الصفحة وأدخل الرقم يدوياً."
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(if (cardNumber.isNullOrBlank()) "الصفحة الرئيسية للشبكة" else "تعبئة كرت الإنترنت")
+            .setView(webView, 0, 0, 0, 0)
+            .setNegativeButton("إغلاق") { _, _ -> webView.stopLoading(); webView.destroy() }
+            .create()
+        dialog.setOnDismissListener {
+            webView.stopLoading()
+            webView.destroy()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) cm.bindProcessToNetwork(previousNetwork)
+        }
+        dialog.show()
+        dialog.window?.setLayout(
+            (resources.displayMetrics.widthPixels * 0.96).toInt(),
+            (resources.displayMetrics.heightPixels * 0.88).toInt()
+        )
+        webView.loadUrl(rootUrl)
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -925,11 +1028,33 @@ class MainActivity : Activity() {
                 status.text = "تعذر فك تشفير الكرت. تحقق من سلامة مفتاح الهاتف."
                 return
             }
-            val message = "المنظومة: ${card.systemName}\nالحالة: ${cardStatusLabel(card.status)}\n" +
-                "مرات الاستخدام المؤكد: ${card.usageCount}\n" +
-                "آخر استخدام: ${card.lastUsedAt?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) } ?: "لم يُسجل"}\n\n" +
-                "رقم الكرت: $number"
-            AlertDialog.Builder(this).setTitle(card.label).setMessage(message)
+            val detailsView = LinearLayout(this).apply {
+                orientation = 1
+                setPadding(dp(20), dp(8), dp(20), dp(8))
+                addView(TextView(this@MainActivity).apply {
+                    text = "المنظومة: ${card.systemName}\\nالحالة: ${cardStatusLabel(card.status)}\\n" +
+                        "مرات الاستخدام المؤكد: ${card.usageCount}\\n" +
+                        "آخر استخدام: ${card.lastUsedAt?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) } ?: "لم يُسجل"}"
+                    textSize = 14f
+                    setTextColor(0xFF40566B.toInt())
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = "رقم الكرت: $number"
+                    textSize = 19f
+                    setTypeface(null, android.graphics.Typeface.BOLD)
+                    setTextColor(0xFF0B3158.toInt())
+                    setPadding(0, dp(18), 0, dp(8))
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener { openSavedCardInPortal(db, card, number) }
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = "اضغط على رقم الكرت لفتح الصفحة الرئيسية لهذه المنظومة وتعبئة الخانة تلقائياً. لن يتم الضغط على تسجيل الدخول نيابةً عنك."
+                    textSize = 12f
+                    setTextColor(0xFF52677A.toInt())
+                })
+            }
+            AlertDialog.Builder(this).setTitle(card.label).setView(detailsView)
                 .setPositiveButton("نسخ رقم الكرت") { _, _ ->
                     val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
                     clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Internet card", number))
@@ -973,6 +1098,29 @@ class MainActivity : Activity() {
         } catch (e: Exception) {
             status.text = "تعذر قراءة الكرت: ${e.localizedMessage}"
         }
+    }
+
+    private fun openSavedCardInPortal(db: NetworkDatabase, card: NetworkDatabase.SavedCardSummary, number: String) {
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        val active = cm.activeNetwork
+        val caps = active?.let { cm.getNetworkCapabilities(it) }
+        if (active == null || caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) != true) {
+            status.text = "اتصل أولاً بشبكة Wi-Fi التابعة لمنظومة «${card.systemName}»، ثم اضغط رقم الكرت."
+            return
+        }
+        val ssid = currentSsid()
+        val systemId = db.getCardSystemId(card.id)
+        if (ssid.isNullOrBlank() || db.getAccessPointSystemId(ssid, currentBssid()) != systemId) {
+            status.text = "لم يتم التأكد أن الشبكة الحالية تابعة لمنظومة «${card.systemName}». اربط نقطة البث بالمنظومة أو اتصل بنقطة بث مسجلة لها أولاً."
+            return
+        }
+        val rootUrl = db.getLatestPortalUrl(systemId)?.let(::portalRootUrl)
+            ?: db.getNetworkSystems().firstOrNull { it.id == systemId }?.portalHost?.let { portalRootUrl("http://$it/") }
+        if (rootUrl.isNullOrBlank()) {
+            status.text = "لا يوجد عنوان صفحة رئيسية محفوظ لهذه المنظومة. افتح بوابة الشبكة أولاً حتى يتعرف التطبيق على عنوانها."
+            return
+        }
+        openPortalHome(active, rootUrl, number)
     }
 
     private fun linkCurrentAccessPoint() {
@@ -1124,7 +1272,8 @@ class MainActivity : Activity() {
             // contains a login form. Never open a router/admin page merely because it is the gateway.
             val gatewayCandidate = currentGatewayIp()?.let { "http://$it/" }
             val gatewayPortalUrl = if (gatewayCandidate != null) inspect(gatewayCandidate) else null
-            val portalUrl = detectedPortalUrl ?: knownPortalUrl ?: gatewayPortalUrl
+            // Open the portal site's root; the network handles redirects to voucher details.
+            val portalUrl = (detectedPortalUrl ?: knownPortalUrl ?: gatewayPortalUrl)?.let(::portalRootUrl)
             val host = try { portalUrl?.let { Uri.parse(it).host } } catch (_: Exception) { null }
             val pageHash = if (portalUrl != null) try {
                 val page = network.openConnection(URL(portalUrl)) as HttpURLConnection
