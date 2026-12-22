@@ -27,8 +27,7 @@ class MainActivity : Activity() {
     private lateinit var list: LinearLayout
     private lateinit var monitorButton: Button
     private lateinit var connectedName: TextView
-    private lateinit var signalBars: LinearLayout
-    private val signalBarViews = mutableListOf<TextView>()
+    private lateinit var signalGauge: SignalGaugeView
     private lateinit var signalText: TextView
     private var requestedNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var pendingBackupPassphrase: String? = null
@@ -85,26 +84,20 @@ class MainActivity : Activity() {
             textSize = 13f
             setTextColor(0xFF40566B.toInt())
         }
-        signalBars = LinearLayout(this).apply {
+        val connectionInfo = LinearLayout(this).apply {
             orientation = 0
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 8, 0, 4)
         }
-        for (i in 0 until 5) {
-            val bar = TextView(this).apply {
-                text = " "
-                setBackgroundColor(0xFFD4DEE8.toInt())
-                val height = 10 + i * 7
-                layoutParams = LinearLayout.LayoutParams(0, height, 1f).apply {
-                    marginEnd = 6
-                }
-            }
-            signalBarViews.add(bar)
-            signalBars.addView(bar)
+        signalGauge = SignalGaugeView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(76), dp(76)).apply { marginEnd = dp(12) }
         }
-        connectionPanel.addView(connectedName, lp())
-        connectionPanel.addView(signalBars, lp())
+        connectionInfo.addView(signalGauge)
+        connectionInfo.addView(connectedName, LinearLayout.LayoutParams(0, -2, 1f))
+        connectionPanel.addView(connectionInfo, lp())
         connectionPanel.addView(signalText, lp())
+        connectionPanel.isClickable = true
+        connectionPanel.setOnClickListener { openConnectedNetworkPage() }
+        connectedName.setOnClickListener { openConnectedNetworkPage() }
         root.addView(connectionPanel, lp())
         monitorButton = Button(this).apply {
             setOnClickListener {
@@ -350,21 +343,40 @@ class MainActivity : Activity() {
             try { NetworkDatabase.getInstance(this).recordAccessPoint(null, s.SSID, s.BSSID, s.frequency) } catch (_: Exception) { }
             val row = LinearLayout(this).apply {
                 orientation = 1
-                setPadding(12, 10, 12, 10)
+                setPadding(14, 12, 14, 12)
                 background = android.graphics.drawable.GradientDrawable().apply {
                     setColor(0xFFFFFFFF.toInt())
                     cornerRadius = 22f
                     setStroke(1, 0xFFE1EAF2.toInt())
                 }
             }
-            row.addView(TextView(this).apply {
-                text = "${s.SSID}  •  ${s.level} dBm"
+            val networkInfo = LinearLayout(this).apply {
+                orientation = 0
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            networkInfo.addView(SignalGaugeView(this).apply {
+                setDbm(s.level)
+                layoutParams = LinearLayout.LayoutParams(dp(68), dp(68)).apply { marginEnd = dp(12) }
+            })
+            val details = LinearLayout(this).apply { orientation = 1 }
+            details.addView(TextView(this).apply {
+                text = s.SSID
                 textSize = 16f
+                setTypeface(null, android.graphics.Typeface.BOLD)
                 setTextColor(0xFF0B3158.toInt())
             })
-            row.addView(TextView(this).apply {
-                text = if (portals.contains(s.SSID)) "بوابة كرت محفوظة" else "شبكة مفتوحة غير مصنفة"
+            details.addView(TextView(this).apply {
+                text = if (portals.contains(s.SSID)) "بوابة كرت محفوظة" else "شبكة مفتوحة • غير متصلة"
+                textSize = 12f
                 setTextColor(0xFF52677A.toInt())
+            })
+            networkInfo.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(networkInfo)
+            row.addView(TextView(this).apply {
+                text = "قوة الإشارة بالديسيبل ملي واط (dBm)"
+                textSize = 11f
+                setTextColor(0xFF718398.toInt())
+                setPadding(0, dp(5), 0, dp(2))
             })
             row.addView(Button(this).apply {
                 text = "الانتقال إلى هذه الشبكة"
@@ -465,14 +477,14 @@ class MainActivity : Activity() {
     }
 
     private fun updateConnectionIndicator() {
-        if (!::connectedName.isInitialized || !::signalBars.isInitialized || !::signalText.isInitialized) return
+        if (!::connectedName.isInitialized || !::signalGauge.isInitialized || !::signalText.isInitialized) return
         try {
             val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
             val active = cm.activeNetwork
             val caps = active?.let { cm.getNetworkCapabilities(it) }
             if (caps == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
                 connectedName.text = "غير متصل بشبكة Wi-Fi"
-                updateSignalBars(0)
+                signalGauge.setDbm(null)
                 signalText.text = "قوة الإشارة: لا توجد إشارة"
                 return
             }
@@ -485,21 +497,30 @@ class MainActivity : Activity() {
                 else -> "متصل • يجري التحقق من الإنترنت"
             }
             connectedName.text = state + "\nالشبكة: " + ssid
-            updateSignalBars(level)
+            signalGauge.setDbm(if (rssi <= -100) null else rssi)
             val levels = listOf("ضعيفة جداً", "ضعيفة", "متوسطة", "جيدة", "ممتازة")
-            signalText.text = "قوة الإشارة: " + levels[level] + "  (" + rssi + " dBm)"
+            signalText.text = "قوة الإشارة: " + levels[level] + "  • اضغط لفتح صفحة الشبكة"
         } catch (_: Exception) {
             connectedName.text = "تعذر قراءة حالة اتصال Wi-Fi"
-            updateSignalBars(0)
+            signalGauge.setDbm(null)
             signalText.text = "قوة الإشارة غير متاحة"
         }
     }
-    private fun updateSignalBars(level: Int) {
-        val activeColor = when { level >= 4 -> 0xFF16A36A.toInt(); level >= 3 -> 0xFF4AAB70.toInt(); level >= 2 -> 0xFFE5A52F.toInt(); else -> 0xFFD65B55.toInt() }
-        signalBarViews.forEachIndexed { index, view ->
-            view.setBackgroundColor(if (index < level) activeColor else 0xFFD4DEE8.toInt())
+
+    private fun openConnectedNetworkPage() {
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        val active = cm.activeNetwork
+        val caps = active?.let { cm.getNetworkCapabilities(it) }
+        if (active != null && caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
+            status.text = "جارٍ فتح صفحة الشبكة المتصلة..."
+            openPortal(active)
+        } else {
+            status.text = "لا يوجد اتصال Wi-Fi نشط. سيتم فتح إعدادات الشبكات."
+            try { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) } catch (_: Exception) { }
         }
     }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
     private fun currentGatewayIp(): String? = try {
         val raw = wifi.dhcpInfo.gateway
         if (raw == 0) null else java.net.InetAddress.getByAddress(byteArrayOf(
@@ -952,6 +973,55 @@ class MainActivity : Activity() {
                 if (portalUrl != null) try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(portalUrl))) } catch (e: Exception) { }
             }
         }.start()
+    }
+
+    private inner class SignalGaugeView(context: Context) : android.view.View(context) {
+        private val ring = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = dp(5).toFloat()
+            strokeCap = android.graphics.Paint.Cap.ROUND
+        }
+        private val number = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF123B61.toInt()
+            textAlign = android.graphics.Paint.Align.CENTER
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
+        }
+        private val unit = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF718398.toInt()
+            textAlign = android.graphics.Paint.Align.CENTER
+            textSize = dp(9).toFloat()
+        }
+        private var dbm: Int? = null
+
+        fun setDbm(value: Int?) {
+            dbm = value
+            invalidate()
+        }
+
+        override fun onDraw(canvas: android.graphics.Canvas) {
+            super.onDraw(canvas)
+            val side = minOf(width, height).toFloat()
+            val stroke = ring.strokeWidth
+            val inset = stroke + dp(3)
+            val bounds = android.graphics.RectF(inset, inset, side - inset, side - inset)
+            ring.color = 0xFFDCE6EF.toInt()
+            canvas.drawArc(bounds, 0f, 360f, false, ring)
+            val value = dbm
+            if (value != null) {
+                val normalized = ((value + 100f) / 50f).coerceIn(0f, 1f)
+                ring.color = when {
+                    value >= -55 -> 0xFF16A36A.toInt()
+                    value >= -67 -> 0xFF4AAB70.toInt()
+                    value >= -80 -> 0xFFE5A52F.toInt()
+                    else -> 0xFFD65B55.toInt()
+                }
+                canvas.drawArc(bounds, -90f, 360f * normalized, false, ring)
+            }
+            number.textSize = side * 0.25f
+            val center = side / 2f
+            canvas.drawText(value?.toString() ?: "—", center, center + number.textSize * 0.34f, number)
+            canvas.drawText("dBm", center, center + number.textSize * 0.92f, unit)
+        }
     }
 
     override fun onDestroy() {
