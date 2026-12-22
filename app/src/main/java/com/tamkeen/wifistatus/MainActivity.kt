@@ -126,11 +126,13 @@ class MainActivity : Activity() {
             }
             actionGrid.addView(tile, params)
         }
+        monitorButton = Button(this)
+        autoConnectButton = Button(this)
         addTile("فتح صفحة دخول الشبكة\nالمتصلة", { openConnectedNetworkPage() })
         addTile("المراقبة التلقائية", {
             if (prefs.getBoolean("monitor_enabled", false)) stopMonitor() else startMonitor()
         })
-        addTile("الاتصال التلقائي\nبالشبكات الموثوقة", { toggleTrustedAutoConnect() })
+        addTile("الاتصال التلقائي\nبالشبكات الموثوقة", { toggleTrustedAutoConnect() }, autoConnectButton)
         addTile("فحص الشبكات\nالآن", { scan() })
         addTile("حفظ المنظومة\nالحالية", { saveCurrentSystem() })
         addTile("حفظ رقم كرت\nيدوياً", { saveCardManually() })
@@ -144,56 +146,6 @@ class MainActivity : Activity() {
         addTile("إعدادات Wi-Fi", { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) })
         addTile("الشبكات المخفية", { showHiddenNetworks() })
         root.addView(actionGrid, lp())
-        monitorButton = Button(this).apply {
-            setOnClickListener {
-                if (prefs.getBoolean("monitor_enabled", false)) stopMonitor() else startMonitor()
-            }
-        }
-        root.addView(monitorButton, lp())
-        autoConnectButton = Button(this).apply {
-            setOnClickListener { toggleTrustedAutoConnect() }
-        }
-        root.addView(autoConnectButton, lp())
-        root.addView(Button(this).apply {
-            text = "فحص الشبكات الآن"
-            setOnClickListener { scan() }
-        }, lp())
-        root.addView(Button(this).apply {
-            text = "حفظ المنظومة الحالية"
-            setOnClickListener { saveCurrentSystem() }
-        }, lp())
-        root.addView(Button(this).apply {
-            text = "حفظ رقم كرت يدوياً"
-            setOnClickListener { saveCardManually() }
-        }, lp())
-        root.addView(Button(this).apply {
-            text = "ربط نقطة البث الحالية بمنظومة"
-            setOnClickListener { linkCurrentAccessPoint() }
-        }, lp())
-        root.addView(Button(this).apply {
-            text = "إدارة الكروت المحفوظة"
-            setOnClickListener { showSavedCards() }
-        }, lp())
-        root.addView(Button(this).apply {
-            text = "إدارة المفضلة والشبكات المحظورة"
-            setOnClickListener { showAccessPointManager() }
-        }, lp())
-        root.addView(Button(this).apply {
-            text = "تصدير سجل وتقارير الشبكات CSV"
-            setOnClickListener { exportReport() }
-        }, lp())
-        root.addView(Button(this).apply {
-            text = "إعدادات المراقبة والبطارية والجدولة"
-            setOnClickListener { showMonitorSettings() }
-        }, lp())
-        root.addView(Button(this).apply {
-            text = "إنشاء نسخة احتياطية مشفرة"
-            setOnClickListener { startBackupFlow() }
-        }, lp())
-        root.addView(Button(this).apply {
-            text = "استعادة نسخة احتياطية"
-            setOnClickListener { startRestoreFlow() }
-        }, lp())
         root.addView(TextView(this).apply {
             text = "الشبكات المفتوحة القريبة"
             textSize = 18f
@@ -1318,8 +1270,23 @@ class MainActivity : Activity() {
                         val stream = connection.inputStream
                         val body = stream.bufferedReader(Charsets.UTF_8).use { it.readText().take(12000) }.lowercase()
                         val loginClues = listOf("name=\"username\"", "name=\"password\"", "type=\"password\"",
-                            "hotspot", "voucher", "تسجيل الدخول", "رقم الكرت", "كلمة المرور", "login")
-                        if (body.contains("<form") && loginClues.any { body.contains(it) }) url else null
+                            "hotspot", "voucher", "تسجيل الدخول", "رقم الكرت", "كلمة المرور", "login", "كرت")
+                        val metaRefresh = Regex("""url\s*=\s*['"]?([^'">; ]+)""", RegexOption.IGNORE_CASE)
+                            .find(body)?.groupValues?.getOrNull(1)
+                        val scriptRedirect = Regex("""(?:window\.)?location(?:\.href)?\s*=\s*['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE)
+                            .find(body)?.groupValues?.getOrNull(1)
+                        val redirectTarget = (metaRefresh ?: scriptRedirect)?.let {
+                            try { URL(URL(url), it).toString() } catch (_: Exception) { null }
+                        }
+                        when {
+                            redirectTarget != null -> redirectTarget
+                            body.contains("<form") && loginClues.any { body.contains(it) } -> url
+                            else -> null
+                        }
+                    } else if (code == 511) {
+                        connection.getHeaderField("Location")?.let {
+                            try { URL(URL(url), it).toString() } catch (_: Exception) { null }
+                        }
                     } else null
                 } catch (_: Exception) { null }
                 finally { connection?.disconnect() }
@@ -1327,7 +1294,13 @@ class MainActivity : Activity() {
 
             val probeUrls = listOf(
                 "http://connectivitycheck.gstatic.com/generate_204",
-                "http://clients3.google.com/generate_204"
+                "http://connectivitycheck.android.com/generate_204",
+                "http://clients3.google.com/generate_204",
+                "http://www.google.com/generate_204",
+                "http://captive.apple.com/hotspot-detect.html",
+                "http://www.msftconnecttest.com/redirect",
+                "http://detectportal.firefox.com/success.txt",
+                "http://neverssl.com/"
             )
             var detectedPortalUrl: String? = null
             for (probe in probeUrls) {
