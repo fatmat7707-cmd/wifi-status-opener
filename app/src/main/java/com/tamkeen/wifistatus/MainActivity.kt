@@ -808,8 +808,14 @@ class MainActivity : Activity() {
         value.replace("\"", "\"\"").replace("\n", " ").replace("\r", " ")
 
     private fun showSavedCards() {
-        val db = NetworkDatabase.getInstance(this)
-        val allCards = db.getSavedCards()
+        val db = try { NetworkDatabase.getInstance(this) } catch (e: Exception) {
+            status.text = "تعذر فتح قاعدة بيانات الكروت: " + (e.localizedMessage ?: "خطأ غير معروف")
+            return
+        }
+        val allCards = try { db.getSavedCards() } catch (e: Exception) {
+            status.text = "تعذر تحميل الكروت المحفوظة: " + (e.localizedMessage ?: "خطأ في قاعدة البيانات")
+            return
+        }
         if (allCards.isEmpty()) {
             status.text = "لا توجد كروت محفوظة حتى الآن."
             return
@@ -1023,7 +1029,8 @@ class MainActivity : Activity() {
             // Generic captive portals commonly serve their HTML landing page at the gateway root.
             val gatewayUrl = currentGatewayIp()?.let { "http://$it/" }
             val portalUrl = detectedPortalUrl ?: knownPortalUrl ?: gatewayUrl
-            val host = try { portalUrl?.let { Uri.parse(it).host } } catch (_: Exception) { null }
+            val learnedPortalUrl = detectedPortalUrl ?: knownPortalUrl
+            val host = try { learnedPortalUrl?.let { Uri.parse(it).host } } catch (_: Exception) { null }
             val pageHash = if (portalUrl != null) try {
                 val page = network.openConnection(URL(portalUrl)) as HttpURLConnection
                 page.instanceFollowRedirects = true
