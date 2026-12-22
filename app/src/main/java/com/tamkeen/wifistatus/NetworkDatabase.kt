@@ -268,6 +268,29 @@ class NetworkDatabase private constructor(context: Context) :
         return writableDatabase.update("network_systems", values, "id = ?", arrayOf(systemId.toString()))
     }
 
+    data class SavedCardSummary(
+        val id: Long,
+        val systemName: String,
+        val label: String,
+        val createdAt: Long,
+        val status: String
+    )
+
+    fun getSavedCards(): List<SavedCardSummary> {
+        val cards = mutableListOf<SavedCardSummary>()
+        readableDatabase.rawQuery(
+            """SELECT c.id, s.display_name, c.label, c.created_at, c.status
+               FROM saved_cards c JOIN network_systems s ON s.id = c.system_id
+               ORDER BY c.created_at DESC""", null
+        ).use { cursor ->
+            while (cursor.moveToNext()) cards += SavedCardSummary(
+                cursor.getLong(0), cursor.getString(1), cursor.getString(2),
+                cursor.getLong(3), cursor.getString(4)
+            )
+        }
+        return cards
+    }
+
     fun setAccessPointFlags(id: Long, favorite: Boolean? = null, blocked: Boolean? = null): Int {
         val values = ContentValues()
         if (favorite != null) values.put("is_favorite", if (favorite) 1 else 0)
