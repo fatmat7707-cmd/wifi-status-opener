@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
+import android.text.InputType
 import android.widget.*
 import java.net.HttpURLConnection
 import java.net.URL
@@ -68,6 +69,10 @@ class MainActivity : Activity() {
         root.addView(Button(this).apply {
             text = "حفظ المنظومة الحالية"
             setOnClickListener { saveCurrentSystem() }
+        }, lp())
+        root.addView(Button(this).apply {
+            text = "حفظ رقم كرت يدوياً"
+            setOnClickListener { saveCardManually() }
         }, lp())
         root.addView(Button(this).apply {
             text = "إعدادات Wi-Fi"
@@ -291,16 +296,71 @@ class MainActivity : Activity() {
         val network = cm.activeNetwork ?: return
         val capabilities = cm.getNetworkCapabilities(network) ?: return
         if (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return
+        val db = try { NetworkDatabase.getInstance(this) } catch (_: Exception) { null }
         if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)) {
-            val ssid = try { wifi.connectionInfo.ssid.trim('"') } catch (e: Exception) { "" }
-            if (ssid.isNotBlank() && ssid != "<unknown ssid>") {
+            val ssid = currentSsid()
+            if (!ssid.isNullOrBlank()) {
                 prefs.edit().putStringSet("portals", portals + ssid).apply()
-                status.text = "شبكة تحتاج كرت دخول: تم حفظها وترتيبها حسب الإشارة."
+                db?.recordEvent("portal_detected", "تم اكتشاف بوابة دخول على شبكة Wi-Fi")
+                status.text = "اكتُشفت بوابة دخول. قد تحتاج إلى كرت أو جلسة صالحة."
                 openPortal(network)
             }
         } else if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
-            status.text = "متصل: الإنترنت يعمل."
+            // Validated means Android verified Internet access. It does NOT expose the
+            // voucher/card number or prove which credential created the session.
+            observeConnectedNetwork(null)
+            db?.recordEvent("session_validated", "اتصال Wi-Fi لديه إنترنت صالح وفق فحص Android")
+            status.text = "جلسة الإنترنت صالحة حالياً. رقم الكرت غير مكشوف لنظام Android؛ يمكن حفظه يدوياً إذا كان معروفاً."
+        } else {
+            status.text = "متصل بشبكة Wi-Fi، لكن Android لم يؤكد صلاحية الإنترنت بعد."
         }
+    }
+
+    private fun saveCardManually() {
+        val db = NetworkDatabase.getInstance(this)
+        val systems = db.getNetworkSystems()
+        if (systems.isEmpty()) {
+            status.text = "احفظ منظومة الإنترنت الحالية أولاً، ثم أضف رقم الكرت."
+            return
+        }
+        val labels = systems.map { it.name }.toTypedArray()
+        val selector = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, labels)
+        }
+        val labelInput = EditText(this).apply { hint = "اسم اختياري للكرت (مثلاً: الأساسي)" }
+        val cardInput = EditText(this).apply {
+            hint = "رقم الكرت"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val content = LinearLayout(this).apply {
+            orientation = 1
+            setPadding(32, 8, 32, 0)
+            addView(TextView(this@MainActivity).apply { text = "اختر منظومة الإنترنت" })
+            addView(selector)
+            addView(labelInput)
+            addView(cardInput)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("حفظ كرت مشفر على الهاتف")
+            .setMessage("يُحفظ الرقم محلياً باستخدام Android Keystore ولا يُرسل إلى أي خادم.")
+            .setView(content)
+            .setNegativeButton("إلغاء", null)
+            .setPositiveButton("حفظ مشفر") { _, _ ->
+                val number = cardInput.text.toString().trim()
+                if (number.isBlank()) {
+                    status.text = "لم يُحفظ الكرت: أدخل الرقم أولاً."
+                } else {
+                    try {
+                        db.saveCard(systems[selector.selectedItemPosition].id,
+                            labelInput.text.toString(), number)
+                        cardInput.text?.clear()
+                        status.text = "تم حفظ الكرت مشفراً وربطه بالمنظومة المختارة."
+                        db.recordEvent("card_saved", "تم حفظ كرت محلياً بموافقة المستخدم")
+                    } catch (e: Exception) {
+                        status.text = "تعذر حفظ الكرت: ${e.localizedMessage}"
+                    }
+                }
+            }.show()
     }
 
     private fun openPortal(network: Network) {
