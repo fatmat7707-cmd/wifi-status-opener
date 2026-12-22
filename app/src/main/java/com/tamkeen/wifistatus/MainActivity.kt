@@ -954,7 +954,6 @@ class MainActivity : Activity() {
                                 showSavedCards()
                             }.show()
                     }
-                }
                 }.setNegativeButton("رجوع") { _, _ -> showSavedCards() }.show()
         } catch (e: Exception) {
             status.text = "تعذر قراءة الكرت: ${e.localizedMessage}"
