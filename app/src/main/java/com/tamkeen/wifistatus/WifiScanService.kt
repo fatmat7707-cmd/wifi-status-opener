@@ -104,7 +104,8 @@ class WifiScanService : Service() {
         isRunning = false
         handler.removeCallbacks(loop)
         try { unregisterReceiver(receiver) } catch (e: Exception) { }
-        getSharedPreferences("wifi_memory", MODE_PRIVATE).edit().putBoolean("monitor_enabled", false).apply()
+        // Preserve the user's opt-in across an unexpected process death or device reboot.
+        // Explicit stop actions clear this preference before stopping the service.
         super.onDestroy()
     }
 }
