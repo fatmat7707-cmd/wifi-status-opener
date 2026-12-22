@@ -1,0 +1,262 @@
+package com.tamkeen.wifistatus
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import java.security.MessageDigest
+
+/**
+ * Private, on-device storage for network-system identity, access points,
+ * portal fingerprints, observations and encrypted access cards.
+ * No network or cloud API is used by this database.
+ */
+class NetworkDatabase private constructor(context: Context) :
+    SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
+
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        db.setForeignKeyConstraintsEnabled(true)
+    }
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL("""
+            CREATE TABLE network_systems (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                display_name TEXT NOT NULL,
+                portal_host TEXT,
+                gateway_ip TEXT,
+                gateway_mac TEXT,
+                public_ip TEXT,
+                fingerprint_hash TEXT,
+                confidence INTEGER NOT NULL DEFAULT 0,
+                notes TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+        """.trimIndent())
+
+        db.execSQL("""
+            CREATE TABLE access_points (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                system_id INTEGER,
+                ssid TEXT NOT NULL,
+                bssid TEXT,
+                frequency_mhz INTEGER,
+                first_seen INTEGER NOT NULL,
+                last_seen INTEGER NOT NULL,
+                is_favorite INTEGER NOT NULL DEFAULT 0,
+                is_blocked INTEGER NOT NULL DEFAULT 0,
+                FOREIGN KEY(system_id) REFERENCES network_systems(id) ON DELETE SET NULL,
+                UNIQUE(ssid, bssid)
+            )
+        """.trimIndent())
+
+        db.execSQL("""
+            CREATE TABLE portal_profiles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                system_id INTEGER NOT NULL,
+                landing_url TEXT,
+                host TEXT,
+                page_fingerprint TEXT,
+                detection_method TEXT,
+                last_seen INTEGER NOT NULL,
+                FOREIGN KEY(system_id) REFERENCES network_systems(id) ON DELETE CASCADE
+            )
+        """.trimIndent())
+
+        db.execSQL("""
+            CREATE TABLE saved_cards (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                system_id INTEGER NOT NULL,
+                label TEXT NOT NULL,
+                encrypted_value TEXT NOT NULL,
+                initialization_vector TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                last_used_at INTEGER,
+                status TEXT NOT NULL DEFAULT 'saved',
+                last_result TEXT,
+                FOREIGN KEY(system_id) REFERENCES network_systems(id) ON DELETE CASCADE
+            )
+        """.trimIndent())
+
+        db.execSQL("""
+            CREATE TABLE network_observations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                system_id INTEGER,
+                ssid TEXT,
+                bssid TEXT,
+                gateway_ip TEXT,
+                gateway_mac TEXT,
+                portal_host TEXT,
+                public_ip TEXT,
+                fingerprint_hash TEXT,
+                observed_at INTEGER NOT NULL,
+                FOREIGN KEY(system_id) REFERENCES network_systems(id) ON DELETE SET NULL
+            )
+        """.trimIndent())
+
+        db.execSQL("""
+            CREATE TABLE monitor_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_type TEXT NOT NULL,
+                message TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            )
+        """.trimIndent())
+
+        db.execSQL("CREATE INDEX idx_access_points_system ON access_points(system_id)")
+        db.execSQL("CREATE INDEX idx_access_points_bssid ON access_points(bssid)")
+        db.execSQL("CREATE INDEX idx_saved_cards_system ON saved_cards(system_id)")
+        db.execSQL("CREATE INDEX idx_observations_time ON network_observations(observed_at)")
+        db.execSQL("CREATE INDEX idx_portal_profiles_system ON portal_profiles(system_id)")
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // Schema changes must be additive and versioned. Never erase user data here.
+        if (oldVersion < 2) {
+            // Reserved for the next migration.
+        }
+    }
+
+    /** Creates a separate identity for an Internet system, not for an individual SSID. */
+    fun createNetworkSystem(
+        displayName: String,
+        portalHost: String? = null,
+        gatewayIp: String? = null,
+        gatewayMac: String? = null,
+        publicIp: String? = null,
+        fingerprint: String? = null,
+        confidence: Int = 0
+    ): Long {
+        val now = System.currentTimeMillis()
+        val values = ContentValues().apply {
+            put("display_name", displayName.trim().ifBlank { "منظومة إنترنت جديدة" })
+            put("portal_host", portalHost)
+            put("gateway_ip", gatewayIp)
+            put("gateway_mac", gatewayMac)
+            put("public_ip", publicIp)
+            put("fingerprint_hash", fingerprint?.let(::sha256))
+            put("confidence", confidence.coerceIn(0, 100))
+            put("created_at", now)
+            put("updated_at", now)
+        }
+        return writableDatabase.insertOrThrow("network_systems", null, values)
+    }
+
+    /** Records an access point independently so multiple SSIDs/BSSIDs can belong to one system. */
+    fun recordAccessPoint(
+        systemId: Long?,
+        ssid: String,
+        bssid: String?,
+        frequencyMhz: Int?
+    ): Long {
+        val now = System.currentTimeMillis()
+        val values = ContentValues().apply {
+            if (systemId != null) put("system_id", systemId)
+            put("ssid", ssid)
+            put("bssid", bssid?.lowercase())
+            if (frequencyMhz != null) put("frequency_mhz", frequencyMhz)
+            put("last_seen", now)
+        }
+        val db = writableDatabase
+        val existing = db.rawQuery(
+            "SELECT id FROM access_points WHERE ssid = ? AND ifnull(bssid, '') = ifnull(?, '') LIMIT 1",
+            arrayOf(ssid, bssid?.lowercase())
+        )
+        existing.use {
+            if (it.moveToFirst()) {
+                val id = it.getLong(0)
+                db.update("access_points", values, "id = ?", arrayOf(id.toString()))
+                return id
+            }
+        }
+        values.put("first_seen", now)
+        return db.insertOrThrow("access_points", null, values)
+    }
+
+    /** Saves the card only after the caller has obtained the user's consent. */
+    fun saveCard(systemId: Long, label: String, cardNumber: String): Long {
+        require(cardNumber.isNotBlank()) { "Card number cannot be empty" }
+        val encrypted = CardVaultCrypto.encrypt(cardNumber.trim())
+        val values = ContentValues().apply {
+            put("system_id", systemId)
+            put("label", label.trim().ifBlank { "كرت إنترنت" })
+            put("encrypted_value", encrypted.cipherText)
+            put("initialization_vector", encrypted.iv)
+            put("created_at", System.currentTimeMillis())
+            put("status", "saved")
+        }
+        return writableDatabase.insertOrThrow("saved_cards", null, values)
+    }
+
+    /** Decrypts a card locally for use; callers should never log or transmit the returned value. */
+    fun readCard(cardId: Long): String? {
+        val cursor = readableDatabase.rawQuery(
+            "SELECT encrypted_value, initialization_vector FROM saved_cards WHERE id = ? LIMIT 1",
+            arrayOf(cardId.toString())
+        )
+        cursor.use {
+            if (!it.moveToFirst()) return null
+            return CardVaultCrypto.decrypt(it.getString(0), it.getString(1))
+        }
+    }
+
+    fun recordObservation(
+        systemId: Long?,
+        ssid: String?,
+        bssid: String?,
+        gatewayIp: String?,
+        gatewayMac: String?,
+        portalHost: String?,
+        publicIp: String?,
+        fingerprint: String?
+    ): Long {
+        val values = ContentValues().apply {
+            if (systemId != null) put("system_id", systemId)
+            put("ssid", ssid)
+            put("bssid", bssid?.lowercase())
+            put("gateway_ip", gatewayIp)
+            put("gateway_mac", gatewayMac)
+            put("portal_host", portalHost)
+            put("public_ip", publicIp)
+            put("fingerprint_hash", fingerprint?.let(::sha256))
+            put("observed_at", System.currentTimeMillis())
+        }
+        return writableDatabase.insertOrThrow("network_observations", null, values)
+    }
+
+    fun setAccessPointFlags(id: Long, favorite: Boolean? = null, blocked: Boolean? = null): Int {
+        val values = ContentValues()
+        if (favorite != null) values.put("is_favorite", if (favorite) 1 else 0)
+        if (blocked != null) values.put("is_blocked", if (blocked) 1 else 0)
+        if (values.size() == 0) return 0
+        return writableDatabase.update("access_points", values, "id = ?", arrayOf(id.toString()))
+    }
+
+    fun recordEvent(type: String, message: String): Long {
+        val values = ContentValues().apply {
+            put("event_type", type)
+            put("message", message)
+            put("created_at", System.currentTimeMillis())
+        }
+        return writableDatabase.insertOrThrow("monitor_events", null, values)
+    }
+
+    private fun sha256(value: String): String {
+        val bytes = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    companion object {
+        private const val DATABASE_NAME = "wifi_network_manager.db"
+        private const val DATABASE_VERSION = 1
+
+        @Volatile private var instance: NetworkDatabase? = null
+
+        fun getInstance(context: Context): NetworkDatabase =
+            instance ?: synchronized(this) {
+                instance ?: NetworkDatabase(context.applicationContext).also { instance = it }
+            }
+    }
+}
