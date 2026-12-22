@@ -998,45 +998,62 @@ class MainActivity : Activity() {
     private fun openPortal(network: Network) {
         Thread {
             val probe = "http://connectivitycheck.gstatic.com/generate_204"
-            var connection: HttpURLConnection? = null
-            val portalUrl = try {
-                connection = network.openConnection(URL(probe)) as HttpURLConnection
+            val detectedPortalUrl = try {
+                val connection = network.openConnection(URL(probe)) as HttpURLConnection
                 connection.instanceFollowRedirects = false
-                connection.connectTimeout = 4000
-                connection.readTimeout = 4000
-                if (connection.responseCode in 300..399)
-                    connection.getHeaderField("Location")?.let { URL(URL(probe), it).toString() }
-                else if (connection.responseCode != 204) probe else null
-            } catch (e: Exception) { null } finally { connection?.disconnect() }
+                connection.connectTimeout = 5000
+                connection.readTimeout = 5000
+                try {
+                    val code = connection.responseCode
+                    if (code in 300..399)
+                        connection.getHeaderField("Location")?.let { URL(URL(probe), it).toString() }
+                    else if (code != 204) probe else null
+                } finally { connection.disconnect() }
+            } catch (_: Exception) { null }
+
+            // Prefer the exact portal landing page previously learned for this Internet system.
+            val knownPortalUrl = try {
+                val ssid = currentSsid()
+                val bssid = currentBssid()
+                val systemId = if (!ssid.isNullOrBlank())
+                    NetworkDatabase.getInstance(this).getAccessPointSystemId(ssid, bssid) else null
+                systemId?.let { NetworkDatabase.getInstance(this).getLatestPortalUrl(it) }
+            } catch (_: Exception) { null }
+
+            // Generic captive portals commonly serve their HTML landing page at the gateway root.
+            val gatewayUrl = currentGatewayIp()?.let { "http://$it/" }
+            val portalUrl = detectedPortalUrl ?: knownPortalUrl ?: gatewayUrl
             val host = try { portalUrl?.let { Uri.parse(it).host } } catch (_: Exception) { null }
             val pageHash = if (portalUrl != null) try {
                 val page = network.openConnection(URL(portalUrl)) as HttpURLConnection
                 page.instanceFollowRedirects = true
-                page.connectTimeout = 4000
-                page.readTimeout = 4000
-                val bytes = java.io.ByteArrayOutputStream()
-                page.inputStream.use { input ->
-                    val buffer = ByteArray(2048)
-                    var remaining = 16384
-                    while (remaining > 0) {
-                        val count = input.read(buffer, 0, minOf(buffer.size, remaining))
-                        if (count <= 0) break
-                        bytes.write(buffer, 0, count)
-                        remaining -= count
+                page.connectTimeout = 5000
+                page.readTimeout = 5000
+                try {
+                    val stream = if (page.responseCode >= 400) page.errorStream else page.inputStream
+                    val bytes = java.io.ByteArrayOutputStream()
+                    stream?.use { input ->
+                        val buffer = ByteArray(2048)
+                        var remaining = 16384
+                        while (remaining > 0) {
+                            val count = input.read(buffer, 0, minOf(buffer.size, remaining))
+                            if (count <= 0) break
+                            bytes.write(buffer, 0, count)
+                            remaining -= count
+                        }
                     }
-                }
-                page.disconnect()
-                MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray()).joinToString("") { "%02x".format(it) }
+                    MessageDigest.getInstance("SHA-256").digest(bytes.toByteArray()).joinToString("") { "%02x".format(it) }
+                } finally { page.disconnect() }
             } catch (_: Exception) { null } else null
             runOnUiThread {
                 observeConnectedNetwork(host, portalUrl, pageHash)
                 if (portalUrl != null) {
+                    status.text = "جارٍ فتح صفحة HTML الخاصة ببوابة الشبكة..."
                     try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(portalUrl))) } catch (_: Exception) {
-                        status.text = "تعذر فتح صفحة بوابة الشبكة."
+                        status.text = "تعذر فتح صفحة بوابة الشبكة في المتصفح."
                     }
                 } else {
-                    status.text = "لم تُكتشف بوابة دخول لهذه الشبكة؛ سيتم فتح إعدادات Wi-Fi لعرض الشبكة المتصلة."
-                    try { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) } catch (_: Exception) { }
+                    status.text = "تعذر تحديد عنوان صفحة بوابة الدخول لهذه الشبكة. لم يتم فتح إعدادات Wi-Fi."
                 }
             }
         }.start()
