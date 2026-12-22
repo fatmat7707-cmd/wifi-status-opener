@@ -588,7 +588,8 @@ class MainActivity : Activity() {
                     if (number.isNullOrBlank()) {
                         status.text = "تعذر فك تشفير الكرت على هذا الهاتف."
                     } else {
-                        // Displaying or copying a card does not prove that it was used successfully.\n                        AlertDialog.Builder(this)
+                        // Displaying or copying a card does not prove that it was used successfully.
+                        AlertDialog.Builder(this)
                             .setTitle(selected.label)
                             .setMessage("رقم الكرت:\n$number\n\nانسخه وأدخله بنفسك في صفحة البوابة.")
                             .setPositiveButton("نسخ الرقم") { _, _ ->
