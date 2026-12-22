@@ -104,10 +104,46 @@ class MainActivity : Activity() {
         connectionPanel.isClickable = false
         connectedName.isClickable = false
         root.addView(connectionPanel, lp())
-        root.addView(Button(this).apply {
-            text = "فتح صفحة تسجيل الدخول للشبكة المتصلة"
-            setOnClickListener { openConnectedNetworkPage() }
-        }, lp())
+        val actionGrid = GridLayout(this).apply {
+            columnCount = 2
+            useDefaultMargins = false
+            alignmentMode = GridLayout.ALIGN_MARGINS
+        }
+        fun addTile(label: String, action: () -> Unit, target: Button? = null) {
+            val tile = target ?: Button(this)
+            tile.text = label
+            tile.isAllCaps = false
+            tile.textSize = 13f
+            tile.gravity = Gravity.CENTER
+            tile.setPadding(dp(7), dp(8), dp(7), dp(8))
+            tile.minHeight = dp(82)
+            tile.setOnClickListener { action() }
+            val params = GridLayout.LayoutParams().apply {
+                width = 0
+                height = dp(88)
+                columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                setMargins(dp(4), dp(4), dp(4), dp(4))
+            }
+            actionGrid.addView(tile, params)
+        }
+        addTile("فتح صفحة دخول الشبكة\nالمتصلة", { openConnectedNetworkPage() })
+        addTile("المراقبة التلقائية", {
+            if (prefs.getBoolean("monitor_enabled", false)) stopMonitor() else startMonitor()
+        }, monitorButton)
+        addTile("الاتصال التلقائي\nبالشبكات الموثوقة", { toggleTrustedAutoConnect() }, autoConnectButton)
+        addTile("فحص الشبكات\nالآن", { scan() })
+        addTile("حفظ المنظومة\nالحالية", { saveCurrentSystem() })
+        addTile("حفظ رقم كرت\nيدوياً", { saveCardManually() })
+        addTile("ربط نقطة بث\nبمنظومة", { linkCurrentAccessPoint() })
+        addTile("إدارة الكروت\nالمحفوظة", { showSavedCards() })
+        addTile("المفضلة والمحظورة", { showAccessPointManager() })
+        addTile("تقارير الشبكات\nوتصدير CSV", { exportReport() })
+        addTile("إعدادات المراقبة\nوالبطارية", { showMonitorSettings() })
+        addTile("نسخة احتياطية\nمشفرة", { startBackupFlow() })
+        addTile("استعادة نسخة\nاحتياطية", { startRestoreFlow() })
+        addTile("إعدادات Wi-Fi", { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) })
+        addTile("الشبكات المخفية", { showHiddenNetworks() }, hiddenButton)
+        root.addView(actionGrid, lp())
         monitorButton = Button(this).apply {
             setOnClickListener {
                 if (prefs.getBoolean("monitor_enabled", false)) stopMonitor() else startMonitor()
@@ -157,10 +193,6 @@ class MainActivity : Activity() {
         root.addView(Button(this).apply {
             text = "استعادة نسخة احتياطية"
             setOnClickListener { startRestoreFlow() }
-        }, lp())
-        root.addView(Button(this).apply {
-            text = "إعدادات Wi-Fi"
-            setOnClickListener { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }
         }, lp())
         root.addView(TextView(this).apply {
             text = "الشبكات المفتوحة القريبة"
