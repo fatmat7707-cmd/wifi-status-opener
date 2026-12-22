@@ -333,6 +333,70 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun showAccessPointManager() {
+        val db = NetworkDatabase.getInstance(this)
+        val points = db.getAccessPoints()
+        if (points.isEmpty()) { status.text = "لا توجد نقاط بث مسجلة بعد."; return }
+        val labels = points.map { p ->
+            p.ssid + " • " + (p.bssid ?: "BSSID غير متاح") + " • " +
+                (if (p.favorite) "مفضلة " else "") + (if (p.blocked) "محظورة" else "")
+        }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("نقاط البث المسجلة")
+            .setItems(labels) { _, index ->
+                val point = points[index]
+                val actions = arrayOf(
+                    if (point.favorite) "إزالة من المفضلة" else "إضافة للمفضلة",
+                    if (point.blocked) "إلغاء الحظر" else "حظر الشبكة"
+                )
+                AlertDialog.Builder(this).setTitle(point.ssid).setItems(actions) { _, action ->
+                    if (action == 0) db.setAccessPointFlags(point.id, favorite = !point.favorite)
+                    else db.setAccessPointFlags(point.id, blocked = !point.blocked)
+                    db.recordEvent("access_point_flags", "تم تعديل المفضلة أو الحظر لنقطة بث")
+                    render()
+                    status.text = "تم تحديث إعدادات نقطة البث."
+                }.setNegativeButton("إلغاء", null).show()
+            }.setNegativeButton("إغلاق", null).show()
+    }
+
+    private fun exportReport() {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/csv"
+            putExtra(Intent.EXTRA_TITLE, "wifi-network-report.csv")
+        }
+        startActivityForResult(intent, 81)
+    }
+
+    @Deprecated("Deprecated API retained for device compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 81 || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        try {
+            val db = NetworkDatabase.getInstance(this)
+            val systems = db.getNetworkSystems()
+            contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { out ->
+                out.write("type,value,system,bssid,status,timestamp\n")
+                db.getAccessPoints().forEach { point ->
+                    val system = systems.firstOrNull { it.id == point.systemId }?.name ?: ""
+                    out.write("access_point,\"" + csv(point.ssid) + "\",\"" + csv(system) +
+                        "\",\"" + csv(point.bssid ?: "") + "\",\"" +
+                        (if (point.blocked) "blocked" else if (point.favorite) "favorite" else "normal") +
+                        "\"," + point.lastSeen + "\n")
+                }
+                db.getEvents().forEach { event ->
+                    out.write("event,\"" + csv(event.first) + "\",,,, " + event.second + "\n")
+                }
+            } ?: throw IllegalStateException("تعذر فتح ملف التصدير")
+            status.text = "تم تصدير التقرير بصيغة CSV."
+        } catch (e: Exception) {
+            status.text = "تعذر تصدير التقرير: " + e.localizedMessage
+        }
+    }
+
+    private fun csv(value: String): String =
+        value.replace("\"", "\"\"").replace("\n", " ").replace("\r", " ")
+
     private fun showSavedCards() {
         val db = NetworkDatabase.getInstance(this)
         val cards = db.getSavedCards()
